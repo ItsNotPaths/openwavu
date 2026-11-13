@@ -250,7 +250,6 @@ write_part :: proc(im: ^Import, owner, part, slot, skeleton_part: string, file: 
 
 // The six layers as one glb, each placed by its nodes, and the walls and floor.
 // (hole tk6-stage-look :tags (tk6 importer) :sev polish) stage blend modes, node anims (gyas) and the effect list are not read.
-// (hole tk6-floor-breaks :tags (tk6 importer) :sev gap) floor and wall breaks are not imported; they look like stage objects (properties touch them), not fighter code [guess].
 import_stage :: proc(im: ^Import, stage: tk6.Stage, music: db.Value) {
 	collision, has_collision := tk6.read_stage_collision(im.game, stage, context.temp_allocator)
 	if !has_collision {
@@ -293,21 +292,19 @@ import_stage :: proc(im: ^Import, stage: tk6.Stage, music: db.Value) {
 	db.insert(&im.w, "stage", stage.id, stage.id, db.Null{}, file, collision_file, surfaces_file, music, f64(0), f64(0))
 }
 
-// The sim keeps the fighters' floor at y 0 (gravity and landings), so a stage that starts on a raised level moves
-// down by its floor height, the model and the collision alike [likely: the game keeps the current level at 0 too].
+// The start level stands at y 0, the model and the collision alike; lower levels keep their drop below it.
 lower_stage :: proc(matrices: []Maybe([16]f32), collision: ^tk6.Stage_Collision) {
 	IDENTITY :: [16]f32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
 	TRANSLATION_Y :: 13  // row vectors
-	height := collision.floor_height
-	if height == 0 do return
+	start_height := collision.heights[0]
 	for &placed in matrices {
 		lowered := placed.? or_else IDENTITY
-		lowered[TRANSLATION_Y] -= height
+		lowered[TRANSLATION_Y] -= start_height
 		placed = lowered
 	}
-	for &floor in collision.floors do for &corner in floor.corners do corner.y -= height
-	for &wall in collision.walls do for &corner in wall.corners do corner.y -= height
-	collision.floor_height = 0
+	for &floor in collision.floors do for &corner in floor.corners do corner.y -= start_height
+	for &wall in collision.walls do for &corner in wall.corners do corner.y -= start_height
+	for &height in collision.heights do height -= start_height
 }
 
 // Each new hash of owner as a texture row. Returns the file of every hash, written now or before.

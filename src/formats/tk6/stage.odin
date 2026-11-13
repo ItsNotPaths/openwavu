@@ -214,15 +214,17 @@ in_parent :: proc(place, parent: [16]f32) -> [16]f32 {
 STAGE_POINTS :: 23    // from the first file: "posf"
 START_CENTRES :: 0    // posf table: the start line centres (FUN_001c548c)
 START_ENTRANCES :: 1  // posf table: the entrance points
-POINT_TABLES :: 0x10  // posf: u32 offset of table t at +0x10 + 8t; table: u32 count, {u32 offset from the table, u32 size}[count]
+POINT_TABLES :: 0x10  // posf: u32 offset of table t for level l at +0x10 + 8t + 4l (0 = none); table: u32 count, {u32 offset from the table, u32 size}[count]
 POINT_POSITION :: 0x40  // point record: f32 position[3], then f32 turns x, y, z (FUN_0019b5e4)
 POINT_TURN_Y :: 0x50
 
-// One posf table of start points (FUN_0019ac38, FUN_0019b5e4).
+// One posf table of start points for a floor level (FUN_0019b6ec, FUN_0019ac38, FUN_0019b5e4); a level without one has none.
 @(private = "file")
-read_starts :: proc(data: []byte, table: int) -> (points: []Stage_Start, ok: bool) {
-	if len(data) < POINT_TABLES + 8 * table + 4 || string(data[:4]) != "posf" do return
-	at := int(tk5.be_u32(data, POINT_TABLES + 8 * table))
+read_starts :: proc(data: []byte, table, level: int) -> (points: []Stage_Start, ok: bool) {
+	slot := POINT_TABLES + 8 * table + 4 * level
+	if len(data) < slot + 4 || string(data[:4]) != "posf" do return
+	at := int(tk5.be_u32(data, slot))
+	if at == 0 do return nil, true
 	if at + 4 > len(data) do return
 	count := int(tk5.be_u32(data, at))
 	if at + 4 + 8 * count > len(data) do return
@@ -235,27 +237,35 @@ read_starts :: proc(data: []byte, table: int) -> (points: []Stage_Start, ok: boo
 	return points, true
 }
 
+FLOOR_LEVELS :: 2  // posf has start points for two levels (flag 0, 1); no stage has more
+
 WALL_COUNT :: 0x24
 WALL_TABLE :: 0x28
-WALL_RECORD :: 0x90  // u32 size, u32 material, f32 centre x, z, radius², i32 object, 2 x u32, f32 normal[4], corner[4][4]
+WALL_RECORD :: 0x90  // u32 size, u32 kind (0 in the files), f32 centre x, z, radius², i32 object, 2 x u32, f32 normal[4], corner[4][4], ...
+WALL_BREAK :: 0x70   // i32 break id: > 0 = the wall-break property breaks it (FUN_00200738 -> P+0x704)
 STAGE_FLOOR :: 21     // from the first file
 FLOOR_COUNT :: 0x20
 FLOOR_TABLE :: 0x24
 FLOOR_HEIGHT :: 0x14     // floor record: f32 y of the floor level
 FLOOR_TRIANGLES :: 0x18  // floor record: u32 triangle count, 0 or 1
+FLOOR_FLAGS :: 0x28      // floor record: bit 0 = a floor break area (FUN_0018e9c8)
 FLOOR_TRIANGLE :: 0x40   // floor record: the triangle, 0x38 bytes
 FLOOR_NORMAL :: 0x10     // triangle: f32 normal[3]
 FLOOR_CORNERS :: 0x20    // triangle: f32 (x, z)[3]
 
-// A wall quad; object: the stage object it belongs to (breakable walls), -1 none.
+// A wall quad of a floor level; object: the stage object it belongs to, -1 none.
 Stage_Wall :: struct {
 	object:  i32,
+	level:   int,
+	breaks:  bool,  // the wall-break property breaks it (stage 02 quad 35, stage 19 quads 11..14)
 	normal:  [3]f32,
 	corners: [4][3]f32,
 }
 
-// A floor triangle; every TK6 floor is flat (stages with a lower level start at 7000 mm).
+// A floor triangle of a floor level; every TK6 floor is flat.
 Stage_Floor :: struct {
+	level:   int,
+	breaks:  bool,  // a knockdown here breaks the floor down to the next level (stages 03, 09, 19)
 	normal:  [3]f32,
 	corners: [3][3]f32,
 }
@@ -266,24 +276,27 @@ Stage_Start :: struct {
 	turn:     f32,  // radians
 }
 
+// Each flor and hitd section is one floor level, the start level first: stages 03, 09, 12, 19 start at 7000 mm over a
+// lower level at 0 that a floor break drops the fighters to.
 Stage_Collision :: struct {
-	walls:        []Stage_Wall,
-	floors:       []Stage_Floor,
-	floor_height: f32,  // the start level's: 7000 mm over the lower level on stages 03, 09, 12, 19, else 0
-	centres:      []Stage_Start,
-	entrances:    []Stage_Start,
+	walls:     []Stage_Wall,
+	floors:    []Stage_Floor,
+	heights:   []f32,  // floor height of each level
+	centres:   [FLOOR_LEVELS][]Stage_Start,
+	entrances: [FLOOR_LEVELS][]Stage_Start,
 }
 
 // The wall quads of the "hitd" file and the floor triangles of the "flor" file. A stage with no walls is open.
 read_stage_collision :: proc(game: Game_Files, stage: Stage, allocator := context.allocator) -> (out: Stage_Collision, ok: bool) {
 	context.allocator = allocator
 	out.walls = read_walls(game, stage) or_return
-	out.floors = read_floors(game, stage) or_return
-	if len(out.floors) == 0 do return
+	out.floors, out.heights = read_floors(game, stage) or_return
+	if len(out.floors) == 0 || len(out.heights) > FLOOR_LEVELS do return
 	file := read_file(game, stage.first + STAGE_POINTS, allocator = context.temp_allocator) or_return
-	out.centres = read_starts(file, START_CENTRES) or_return
-	out.entrances = read_starts(file, START_ENTRANCES) or_return
-	out.floor_height = out.floors[0].corners[0].y
+	for level in 0 ..< FLOOR_LEVELS {
+		out.centres[level] = read_starts(file, START_CENTRES, level) or_return
+		out.entrances[level] = read_starts(file, START_ENTRANCES, level) or_return
+	}
 	return out, true
 }
 
@@ -291,51 +304,55 @@ read_stage_collision :: proc(game: Game_Files, stage: Stage, allocator := contex
 read_walls :: proc(game: Game_Files, stage: Stage) -> (walls: []Stage_Wall, ok: bool) {
 	file := read_file(game, stage.first + STAGE_WALLS, allocator = context.temp_allocator) or_return
 	parts := sections(file, context.temp_allocator) or_return
-	if len(parts) == 0 || len(parts[0]) < WALL_TABLE + 4 || string(parts[0][:4]) != "hitd" do return
-	data := parts[0]
-	count, table := int(tk5.be_u32(data, WALL_COUNT)), int(tk5.be_u32(data, WALL_TABLE))
-	if table + 4 * count > len(data) do return
-	walls = make([]Stage_Wall, count)
-	for &wall, index in walls {
-		at := int(tk5.be_u32(data, table + 4 * index))
-		if at + WALL_RECORD > len(data) do return
-		wall.object = tk5.be_i32(data, at + 0x14)
-		wall.normal = vector(data, at + 0x20)
-		for &corner, number in wall.corners do corner = vector(data, at + 0x30 + 0x10 * number)
-	}
-	return walls, true
-}
-
-// Floor file: one "flor" section per floor level, the start level first (hitd likewise); "flor", u32 record count,
-// offset of u32 record offsets; a record holds one triangle or none.
-// (hole tk6-floor-levels :tags (tk6 importer sim) :sev gap) only the start level: the lower level a floor break drops to (stages 03, 09, 12, 19: flor and hitd section 1) is not imported.
-@(private = "file")
-read_floors :: proc(game: Game_Files, stage: Stage) -> (floors: []Stage_Floor, ok: bool) {
-	file := read_file(game, stage.first + STAGE_FLOOR, allocator = context.temp_allocator) or_return
-	parts := sections(file, context.temp_allocator) or_return
-	if len(parts) == 0 || len(parts[0]) < FLOOR_TABLE + 4 || string(parts[0][:4]) != "flor" do return
-	data := parts[0]
-	count, table := int(tk5.be_u32(data, FLOOR_COUNT)), int(tk5.be_u32(data, FLOOR_TABLE))
-	if table + 4 * count > len(data) do return
-	list := make([dynamic]Stage_Floor)
-	for index in 0 ..< count {
-		at := int(tk5.be_u32(data, table + 4 * index))
-		if at + FLOOR_TRIANGLE > len(data) do return
-		switch tk5.be_u32(data, at + FLOOR_TRIANGLES) {
-		case 0: continue
-		case 1:
-		case: return  // never in the retail stages
+	list := make([dynamic]Stage_Wall)
+	for data, level in parts {
+		if len(data) < WALL_TABLE + 4 || string(data[:4]) != "hitd" do continue
+		count, table := int(tk5.be_u32(data, WALL_COUNT)), int(tk5.be_u32(data, WALL_TABLE))
+		if table + 4 * count > len(data) do return
+		for index in 0 ..< count {
+			at := int(tk5.be_u32(data, table + 4 * index))
+			if at + WALL_RECORD > len(data) do return
+			wall := Stage_Wall{object = tk5.be_i32(data, at + 0x14), level = level, breaks = tk5.be_i32(data, at + WALL_BREAK) > 0, normal = vector(data, at + 0x20)}
+			for &corner, number in wall.corners do corner = vector(data, at + 0x30 + 0x10 * number)
+			append(&list, wall)
 		}
-		triangle := at + FLOOR_TRIANGLE
-		if triangle + FLOOR_CORNERS + 24 > len(data) do return
-		floor := Stage_Floor{normal = vector(data, triangle + FLOOR_NORMAL)}
-		for &corner, number in floor.corners {
-			corner.x, corner.z = tk5.be_f32(data, triangle + FLOOR_CORNERS + 8 * number), tk5.be_f32(data, triangle + FLOOR_CORNERS + 8 * number + 4)
-			corner.y = tk5.be_f32(data, at + FLOOR_HEIGHT)
-		}
-		append(&list, floor)
 	}
 	return list[:], true
+}
+
+// Floor file: one "flor" section per floor level; "flor", u32 record count, offset of u32 record offsets; a record holds
+// one triangle or none. The level's height is record 0's (FUN_0018e374).
+@(private = "file")
+read_floors :: proc(game: Game_Files, stage: Stage) -> (floors: []Stage_Floor, heights: []f32, ok: bool) {
+	file := read_file(game, stage.first + STAGE_FLOOR, allocator = context.temp_allocator) or_return
+	parts := sections(file, context.temp_allocator) or_return
+	list := make([dynamic]Stage_Floor)
+	level_heights := make([dynamic]f32)
+	for data in parts {
+		if len(data) < FLOOR_TABLE + 4 || string(data[:4]) != "flor" do continue
+		level := len(level_heights)
+		count, table := int(tk5.be_u32(data, FLOOR_COUNT)), int(tk5.be_u32(data, FLOOR_TABLE))
+		if count == 0 || table + 4 * count > len(data) do return
+		for index in 0 ..< count {
+			at := int(tk5.be_u32(data, table + 4 * index))
+			if at + FLOOR_TRIANGLE > len(data) do return
+			if index == 0 do append(&level_heights, tk5.be_f32(data, at + FLOOR_HEIGHT))
+			switch tk5.be_u32(data, at + FLOOR_TRIANGLES) {
+			case 0: continue
+			case 1:
+			case: return  // never in the retail stages
+			}
+			triangle := at + FLOOR_TRIANGLE
+			if triangle + FLOOR_CORNERS + 24 > len(data) do return
+			floor := Stage_Floor{level = level, breaks = tk5.be_u32(data, at + FLOOR_FLAGS) & 1 != 0, normal = vector(data, triangle + FLOOR_NORMAL)}
+			for &corner, number in floor.corners {
+				corner.x, corner.z = tk5.be_f32(data, triangle + FLOOR_CORNERS + 8 * number), tk5.be_f32(data, triangle + FLOOR_CORNERS + 8 * number + 4)
+				corner.y = tk5.be_f32(data, at + FLOOR_HEIGHT)
+			}
+			append(&list, floor)
+		}
+	}
+	return list[:], level_heights[:], true
 }
 
 @(private = "file")
