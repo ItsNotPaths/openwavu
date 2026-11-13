@@ -3,6 +3,7 @@
 #include "sim/round.h"
 
 #include <assert.h>
+#include <string.h>
 
 #include "sim/constants.h"
 #include "sim/fighter.h"
@@ -372,6 +373,8 @@ void t6_round_begin(T6World *w, T6Phase phase) { begin(w, phase, 0); }  // begin
 void t6_match_start(T6World *w) {
     assert(w->stage != NULL);
     w->round = (T6RoundState){.round_limit = 2 * w->rules.wins_needed - 1};  // fresh state; most rounds a match can take
+    w->floor_level = 0;  // a fresh stage: the start level, every wall whole
+    memset(w->wall_damage, 0, sizeof w->wall_damage);
     for (int side = 0; side < T6_FIGHTER_COUNT; side++) {
         w->fighters[side]->wins = 0;
         w->fighters[side]->last_round = T6_ROUND_NONE;

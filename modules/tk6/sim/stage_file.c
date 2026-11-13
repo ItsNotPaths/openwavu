@@ -52,11 +52,14 @@ static Json json_after(Json value) {
     return next < doc->count ? (Json){doc, next} : json_missing(doc);
 }
 
-static bool json_is(Json string, const char *text) {
+// The token's text is exactly `text`.
+static bool json_is_text(Json value, const char *text) {
     size_t length = strlen(text);
-    return json_kind(string, JSMN_STRING) && (size_t)(token_of(string)->end - token_of(string)->start) == length &&
-           !memcmp(string.doc->text + token_of(string)->start, text, length);
+    return token_of(value) && (size_t)(token_of(value)->end - token_of(value)->start) == length &&
+           !memcmp(value.doc->text + token_of(value)->start, text, length);
 }
+
+static bool json_is(Json string, const char *text) { return json_kind(string, JSMN_STRING) && json_is_text(string, text); }
 
 static Json json_get(Json object, const char *name) {
     if (!json_kind(object, JSMN_OBJECT)) return json_missing(object.doc);
@@ -85,6 +88,7 @@ static const char *json_number(Json value) {
 
 static int32_t json_int(Json value, int32_t missing) { return json_number(value) ? (int32_t)strtol(json_number(value), NULL, 10) : missing; }
 static float json_float(Json value) { return json_number(value) ? strtof(json_number(value), NULL) : 0.0f; }  // strtof: exact for f32 text
+static bool json_true(Json value) { return json_kind(value, JSMN_PRIMITIVE) && json_is_text(value, "true"); }
 
 // --- glb
 
@@ -219,6 +223,7 @@ typedef struct {
     JsonDoc surfaces;
     Mesh floors, walls;
     int32_t surface_count, polygon_count, wall_count, start_count[T6_START_LISTS];
+    Json level_heights;  // the root node's extras.level_heights; missing: one level at 0
 } Source;
 
 static const char *open_source(Source *source, T6Bytes collision, T6Bytes surfaces) {
@@ -234,6 +239,7 @@ static const char *open_source(Source *source, T6Bytes collision, T6Bytes surfac
     source->surface_count = json_count(json_root(&source->surfaces));
     source->polygon_count = polygon_count(&source->floors);
     source->wall_count = source->walls.position.count / 4;
+    if (source->wall_count > T6_WALL_LIMIT) return "collision: more walls than T6_WALL_LIMIT";
     Json all_nodes = json_get(json_root(&source->glb.json), "nodes"), node = json_first(all_nodes);
     int32_t list, index, nodes[T6_START_LISTS] = {};
     for (int32_t at = 0; at < json_count(all_nodes); at++, node = json_after(node)) {
@@ -243,11 +249,15 @@ static const char *open_source(Source *source, T6Bytes collision, T6Bytes surfac
     }
     for (list = 0; list < T6_START_LISTS; list++)
         if (nodes[list] != source->start_count[list]) return "collision: start indexes have gaps";
+    source->level_heights = json_missing(&source->glb.json);
+    node = json_first(all_nodes);
+    for (int32_t at = 0; at < json_count(all_nodes); at++, node = json_after(node))
+        if (json_is(json_get(node, "name"), "stage")) source->level_heights = json_get(json_get(node, "extras"), "level_heights");
     return NULL;
 }
 
 typedef struct {
-    size_t surfaces, floors, vertices, walls, start[T6_START_LISTS];
+    size_t surfaces, floors, vertices, walls, start[T6_START_LISTS], levels;
 } Sizes;
 
 static Sizes sizes_of(const Source *source) {
@@ -256,6 +266,7 @@ static Sizes sizes_of(const Source *source) {
         .floors = t6_arena_round((size_t)source->polygon_count * sizeof(T6FloorPolygon)),
         .vertices = t6_arena_round((size_t)source->floors.position.count * sizeof(T6Vec4)),
         .walls = t6_arena_round((size_t)source->wall_count * sizeof(T6WallQuad)),
+        .levels = t6_arena_round((size_t)json_count(source->level_heights) * sizeof(float)),
     };
     for (int32_t list = 0; list < T6_START_LISTS; list++)
         sizes.start[list] = t6_arena_round((size_t)source->start_count[list] * sizeof(T6StartPoint));
@@ -263,7 +274,7 @@ static Sizes sizes_of(const Source *source) {
 }
 
 static size_t total_of(Sizes sizes) {
-    size_t total = sizes.surfaces + sizes.floors + sizes.vertices + sizes.walls;
+    size_t total = sizes.surfaces + sizes.floors + sizes.vertices + sizes.walls + sizes.levels;
     for (int32_t list = 0; list < T6_START_LISTS; list++) total += sizes.start[list];
     return total;
 }
@@ -273,7 +284,9 @@ static const char *fill_surfaces(const Source *source, T6Surface *surfaces) {
     for (int32_t index = 0; index < source->surface_count; index++, surface = json_after(surface)) {
         if (!json_kind(surface, JSMN_OBJECT)) return "surfaces: an entry is not an object";
         surfaces[index] = (T6Surface){layer_bits(json_get(surface, "layers")), json_int(json_get(surface, "material"), 0),
-                                      json_int(json_get(surface, "hit_event"), 0), json_int(json_get(surface, "break_power"), 0)};
+                                      json_int(json_get(surface, "hit_event"), 0), json_int(json_get(surface, "break_power"), 0),
+                                      json_int(json_get(surface, "level"), 0), json_true(json_get(surface, "floor_break")),
+                                      json_int(json_get(surface, "health"), INT32_MAX)};
     }
     return NULL;
 }
@@ -317,7 +330,8 @@ static void fill_start(const Source *source, T6StartPoint *points[T6_START_LISTS
         if (!start_node(node, &list, &index)) continue;
         Json translation = json_get(node, "translation"), extras = json_get(node, "extras");
         points[list][index] = (T6StartPoint){{json_float(json_item(translation, 0)), json_float(json_item(translation, 1)),
-                                              json_float(json_item(translation, 2))}, json_float(json_get(extras, "turn"))};
+                                              json_float(json_item(translation, 2))}, json_float(json_get(extras, "turn")),
+                                              json_int(json_get(extras, "level"), 0)};
     }
 }
 
@@ -332,12 +346,15 @@ const char *t6_stage_parse(T6Stage *stage, T6Bytes collision, T6Bytes surfaces, 
     T6FloorPolygon *floors = t6_arena_take(arena, sizes.floors);
     T6Vec4 *vertices = t6_arena_take(arena, sizes.vertices);
     T6WallQuad *walls = t6_arena_take(arena, sizes.walls);
+    float *heights = t6_arena_take(arena, sizes.levels);
     T6StartPoint *points[T6_START_LISTS];
-    bool full = !surface_list || !floors || !vertices || !walls;
+    bool full = !surface_list || !floors || !vertices || !walls || (sizes.levels && !heights);
     for (int32_t list = 0; list < T6_START_LISTS; list++) full |= !(points[list] = t6_arena_take(arena, sizes.start[list]));
     if (full) return "stage: arena full";
     *stage = (T6Stage){.surfaces = surface_list, .surface_count = source.surface_count, .floors = floors,
-                       .floor_count = source.polygon_count, .walls = walls, .wall_count = source.wall_count};
+                       .floor_count = source.polygon_count, .walls = walls, .wall_count = source.wall_count,
+                       .level_heights = heights, .level_count = json_count(source.level_heights)};
+    for (int32_t level = 0; level < stage->level_count; level++) heights[level] = json_float(json_item(source.level_heights, level));
     for (int32_t list = 0; list < T6_START_LISTS; list++) stage->start[list] = (T6StartList){source.start_count[list], points[list]};
     fill_start(&source, points);
     if ((failed = fill_surfaces(&source, surface_list))) return failed;

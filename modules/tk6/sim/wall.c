@@ -289,7 +289,8 @@ static WallSpheres move_spheres(WallSpheres spheres, T6Vec4 offset) {
     return spheres;
 }
 
-// The walls a sphere meets: every wall quad, none while the floor is off.
+// The walls a sphere meets: the quads of the current level that are not broken (t6_wall_present), none while the floor
+// is off.
 static int32_t wall_count(const T6World *w) { return t6_floor_disabled(w) ? 0 : w->stage->wall_count; }
 
 // One pass over every wall quad: the sphere moves out of each quad it crosses, in order.
@@ -298,8 +299,10 @@ typedef struct { T6Vec4 position; bool pushed; } SpherePass;
 static SpherePass push_out_once(const T6World *w, T6Fighter *f, T6Vec4 position, int sphere) {
     bool pushed = false;
     for (int32_t wall = 0; wall < wall_count(w); wall++) {
+        if (!t6_wall_present(w, wall)) continue;
         T6WallHit hit = t6_wall_push(f, &w->stage->walls[wall], position, sphere, w->stage_depth);  // push out if it crosses
         if (!hit.hit) continue;  // not touching this quad
+        if (f->damage != 0 || f->last_hits_damage != 0) f->last_wall = (int16_t)wall;  // a hit pushed them in: the break target
         position = hit.position;
         pushed = true;
     }
@@ -321,6 +324,7 @@ static SpherePass push_out_of_walls(const T6World *w, T6Fighter *f, T6Vec4 posit
 // The walls with a hit event that the sphere (before the push) touches count as stage hits.
 static void note_stage_hits(const T6World *w, T6Fighter *f, T6Vec4 position, int sphere) {
     for (int32_t wall = 0; wall < wall_count(w); wall++) {
+        if (!t6_wall_present(w, wall)) continue;
         const T6WallQuad *quad = &w->stage->walls[wall];
         int32_t event = w->stage->surfaces[quad->surface].hit_event;
         if (event && t6_wall_test(f, quad, position, sphere, w->stage_depth)) stage_hit(f, (uint32_t)event, sphere);

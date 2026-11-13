@@ -5,7 +5,10 @@
 //   step N PAD1 PAD2  N frames with these OW_PAD_* words (hex); prints one state line a frame
 //   save, load        keep the match state, go back to it
 //   mark TEXT         echoes "mark TEXT"
-// State line: "state FRAME" then per side "MOVE MOVE_FRAME BOUNDS AIR_WINDOW HEALTH X".
+//   ko                side 2's health to 0
+//   floorbreak        a forced floor break, as a wall break gives
+//   trace N           N frames with no input; prints "trace frame= level= limb_floor=", per side "side= move= move_frame= y= body="
+// State line: "state FRAME FLOOR_LEVEL" then per side "MOVE MOVE_FRAME BOUNDS AIR_WINDOW HEALTH X Y".
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,6 +17,7 @@
 #include "openwavu.h"
 #include "ow_db.h"
 #include "sim/fighter.h"
+#include "sim/stage_break.h"
 #include "sqlite3.h"
 
 int32_t ow_sim_init(void);
@@ -80,10 +84,11 @@ sqlite3 *ow_db_open(const char *path, uint32_t length) {
 }
 
 static void print_state(void) {
-    printf("state %u", t6_match.world.frame);
+    printf("state %u %d", t6_match.world.frame, t6_match.world.floor_level);
     for (int side = 0; side < T6_FIGHTER_COUNT; side++) {
         const T6Fighter *f = &t6_match.fighters[side];
-        printf(" %d %d %d %d %d %.0f", f->move.index, f->frame, f->bounds_used, f->in_air_window != 0, f->health >> 16, f->base_position.x);
+        printf(" %d %d %d %d %d %.0f %.0f", f->move.index, f->frame, f->bounds_used, f->in_air_window != 0, f->health >> 16,
+               f->base_position.x, f->position.y);
     }
     printf("\n");
 }
@@ -118,6 +123,22 @@ int main(int count, char **arguments) {
                 printf(" %.3f %.3f %d", f->base_position.x, f->base_position.z, f->facing);
             }
             printf("\n");
+        } else if (strncmp(line, "ko", 2) == 0) {
+            t6_match.fighters[1].health = 0;
+        } else if (strncmp(line, "floorbreak", 10) == 0) {
+            t6_floor_break(&t6_match.world, &t6_match.fighters[0], &t6_match.fighters[1], 0, true);
+        } else if (sscanf(line, "trace %u", &frames) == 1) {  // N frames with no input, heights in detail
+            for (unsigned frame = 0; frame < frames; frame++) {
+                ow_sim_step(0, 0);
+                printf("trace frame=%u level=%d limb_floor=%.0f", t6_match.world.frame, t6_match.world.floor_level,
+                       t6_match.world.limb_env.floor.origin_y);
+                for (int side = 0; side < T6_FIGHTER_COUNT; side++) {
+                    const T6Fighter *f = &t6_match.fighters[side];
+                    printf(" side=%d move=%d move_frame=%d y=%.0f body=%.0f", side + 1, f->move.index, f->frame, f->position.y,
+                           f->rig.bones_b[0].world.m[3][1]);
+                }
+                printf("\n");
+            }
         } else if (strncmp(line, "mark ", 5) == 0) {
             printf("%s", line);
         }

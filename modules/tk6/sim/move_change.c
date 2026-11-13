@@ -403,7 +403,7 @@ static bool ends_throw(enum T6TransitionClass transition_class) {
 
 static void start_frame(T6World *w, T6Fighter *f, const T6Move *old_move, const T6Move *new_move, T6Ref new_ref) {
     enum T6TransitionClass transition_class = t6_transition_class(f->transition);
-    if (transition_class > TRANSITION_JUGGLE) return;  // the classes no data uses change nothing
+    if (transition_class > TRANSITION_DROP) return;  // the classes no data uses change nothing
     int16_t frame = f->frame;
     int32_t length = new_move->length;
     f->anim_move = new_ref;
@@ -441,6 +441,12 @@ static void start_frame(T6World *w, T6Fighter *f, const T6Move *old_move, const 
         t6_juggle_launch(w, f, &f->reaction);
         set_frame(f, f->pending_frame);
         break;
+    case TRANSITION_DROP:  // the floor break fall: straight down, landing as a launch does (FUN_001aee6c kind 0x2400)
+        set_frame(f, 1);
+        f->velocity.x = 0.0f;
+        f->velocity.z = 0.0f;
+        f->launch_flag = 1.0f;
+        break;
     }
 }
 
@@ -459,7 +465,7 @@ static void floor_for_move(T6World *w, T6Fighter *f, const T6Move *old_move, con
     } else if (!(old_move->flags & T6_MOVE_FOLLOWS_FLOOR)) {  // neither follows the floor: nothing to do
         return;
     } else if (fighter(f)) {  // leaving floor follow: a fighter drops to ground height
-        f->position.y = 0.0f;
+        f->position.y = t6_level_floor(w);
     } else {  // an object sits on the stage floor under it
         float old_y = f->position.y;
         float floor_y = t6_stage_floor(w, f->base_position);
@@ -517,7 +523,7 @@ static void root_for_move(T6World *w, T6Fighter *f, T6Fighter *opponent, const T
     bool hips = f->pending_flags.root_hips;
     T6ThrowChain chain = f->throw.chain;
     switch (t6_transition_class(f->transition)) {  // root handling by transition class
-    case TRANSITION_START: case TRANSITION_PARAM: case TRANSITION_JUGGLE:  // plain start, param or juggle: fix the root
+    case TRANSITION_START: case TRANSITION_PARAM: case TRANSITION_JUGGLE: case TRANSITION_DROP:  // fix the root
         root_fix(w, f, new_ref, anim_frame, hips);
         break;
     case TRANSITION_END: case TRANSITION_BACK:

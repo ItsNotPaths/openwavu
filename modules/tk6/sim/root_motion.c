@@ -7,22 +7,23 @@
 #include "sim/math.h"
 #include "sim/motion.h"
 #include "sim/move.h"
+#include "sim/stage.h"
 #include "sim/units.h"
 
 enum { APPROACH_IDLE, APPROACH_READY, APPROACH_RUNNING };
 
-// A fall adds gravity to the vertical speed; the floor ends it and gives gravity back. NaN stays in the air.
-static void gravity(T6Fighter *f) {
-    float y = f->position.y;
-    bool falling = y > 0 && !f->no_gravity;  // only fall when above the floor and gravity is not off
+// A fall adds gravity to the vertical speed; the floor of the level ends it and gives gravity back. NaN stays in the air.
+static void gravity(const T6World *w, T6Fighter *f) {
+    float y = f->position.y, floor = t6_level_floor(w);
+    bool falling = y > floor && !f->no_gravity;  // only fall when above the floor and gravity is not off
     if (falling) {  // in the air: gravity pulls the speed down, the speed moves them
         f->velocity.y = f->velocity.y - GRAVITY;
         f->position.y = f->velocity.y + y;
     }
-    bool on_floor = y <= 0;  // on the floor already
-    if (falling) on_floor = f->position.y <= 0;  // a fall that reaches the floor lands them
+    bool on_floor = y <= floor;  // on the floor already
+    if (falling) on_floor = f->position.y <= floor;  // a fall that reaches the floor lands them
     if (!on_floor) return;
-    f->position.y = 0;  // landed: snap to the floor, stop falling, gravity back on
+    f->position.y = floor;  // landed: snap to the floor, stop falling, gravity back on
     f->velocity.y = 0;
     f->no_gravity = 0;
 }
@@ -66,7 +67,7 @@ static void land(const T6World *w, T6Fighter *f, float x, float z) {
     f->touchdown = 1;  // touched down this frame
     f->root_mode = T6_ROOT_HEIGHT_ONLY;
     f->hold_count = T6_HOLD_NONE;  // no hold frame set
-    f->position.y = 0;
+    f->position.y = t6_level_floor(w);
     f->velocity.z = 0;
     f->velocity.y = 0;
     f->velocity.x = 0;
@@ -89,7 +90,7 @@ static void launch(const T6World *w, T6Fighter *f) {
     f->position.z = f->position.z + f->velocity.z;
     f->base_position.x = x;
     f->base_position.z = z;
-    if (f->velocity.y <= 0 && f->position.y <= f->landing_y) land(w, f, x, z);  // falling and at landing height: land
+    if (f->velocity.y <= 0 && f->position.y - t6_level_floor(w) <= f->landing_y) land(w, f, x, z);  // falling, at landing height
 }
 
 // The move pushes forward by its speed while its window runs (one frame early).
@@ -184,7 +185,7 @@ void t6_move_motion(T6World *w, T6Fighter *f) {
     f->old_facing = (uint16_t)f->facing;  // remember the facing from before the turns of this step
     t6_face_angles(w, f, opponent);  // work out angles to the opponent
 
-    if (f->kind == T6_KIND_FIGHTER) gravity(f);  // only real fighters fall; extras do not
+    if (f->kind == T6_KIND_FIGHTER) gravity(w, f);  // only real fighters fall; extras do not
     approach_opponent(w, f);  // slide towards the opponent for approach moves
     launch(w, f);  // fly on if launched
     forward_push(w, f);  // push forward during the move's window

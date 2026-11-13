@@ -11,7 +11,7 @@
 #include "sim/vec.h"
 
 // T6_CUE_NONE: no cue, the sim handles the property.
-typedef enum : uint8_t { T6_CUE_NONE, T6_CUE_FX, T6_CUE_SOUND, T6_CUE_VOICE, T6_CUE_CAMERA, T6_CUE_HIT, T6_CUE_ANNOUNCE, T6_CUE_MUSIC } T6CueKind;
+typedef enum : uint8_t { T6_CUE_NONE, T6_CUE_FX, T6_CUE_SOUND, T6_CUE_VOICE, T6_CUE_CAMERA, T6_CUE_HIT, T6_CUE_ANNOUNCE, T6_CUE_MUSIC, T6_CUE_STAGE } T6CueKind;
 
 // The id of a hit cue: the sparks the game draws for it. Its value is the damage.
 typedef enum : uint16_t {
@@ -45,6 +45,8 @@ enum : uint16_t { T6_VOICE_CLIP = 0, T6_VOICE_RANDOM = 1 };
 enum { T6_VOICE_SELECTOR_SHIFT = 24 };
 static constexpr uint32_t T6_VOICE_NUMBER_MASK = (1u << T6_VOICE_SELECTOR_SHIFT) - 1;
 
+// The id of a stage cue: the stage plays its break. Its value: the level the floor broke down to, or the wall.
+typedef enum : uint16_t { T6_STAGE_FLOOR_BREAK, T6_STAGE_WALL_BREAK } T6StageCue;
 // The id of a music cue.
 typedef enum : uint16_t { T6_MUSIC_START, T6_MUSIC_FADE } T6MusicCue;
 

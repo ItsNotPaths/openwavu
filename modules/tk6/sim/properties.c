@@ -14,6 +14,7 @@
 #include "sim/shot.h"
 #include "sim/requirements.h"
 #include "sim/stage.h"
+#include "sim/stage_break.h"
 #include "sim/transition.h"
 #include "sim/units.h"
 
@@ -135,6 +136,8 @@ enum : uint16_t {
     PROP_ARMS_UNHITTABLE = T6_PROPERTY_BASE + 369,       // P+0x258 bit 3
     PROP_RAISES_HURTBOXES = T6_PROPERTY_BASE + 370,      // P+0x258 bit 10
     PROP_PUSH_POINTS_BEHIND = T6_PROPERTY_BASE + 371,    // P+0x210
+    PROP_WALL_BREAK = T6_PROPERTY_BASE + 372,            // TK6 0x80aa: value = frames until the floor breaks too
+    PROP_FLOOR_BREAK = T6_PROPERTY_BASE + 373,           // TK6 0x80c7: on the victim's knockdowns and bounds
 };
 
 // (fcmpu order: NaN takes the first branch)
@@ -487,13 +490,13 @@ static bool motion_prop(T6World *w, T6Fighter *f, T6Fighter *target, uint16_t id
     case PROP_TURN: turn(f, value); break;  // turn the fighter by value
     case PROP_TARGET_TURN: turn(target, value); break;  // turns the opponent
     case PROP_HEIGHT:
-        f->position.y = (float)signed_value;  // set the height
-        f->base_position.y = (float)signed_value;  // the base height too
+        f->position.y = (float)signed_value + t6_level_floor(w);  // set the height over the level's floor
+        f->base_position.y = f->position.y;  // the base height too
         break;
     case PROP_HEIGHT_ADD:
         y = f->position.y + (float)signed_value;  // raise or lower by value
         f->base_position.y = (float)signed_value + f->base_position.y;
-        if (y < 0.0f) y = 0.0f;  // NaN stays
+        if (y < t6_level_floor(w)) y = t6_level_floor(w);  // not under the floor; NaN stays
         f->position.y = y;
         break;
     case PROP_HEIGHT_OVER_FLOOR:
@@ -664,7 +667,9 @@ void t6_property(T6World *w, uint16_t id, uint32_t value, T6Fighter *f, T6PropPa
         move_prop(w, f, target, id, value) || shot_prop(w, f, id, value)
         || motion_prop(w, f, target, id, value))
         return;
-    global_prop(w, f, id, value);  // everything else
+    if (id == PROP_WALL_BREAK) t6_wall_break(w, f, (int32_t)value);
+    else if (id == PROP_FLOOR_BREAK) t6_floor_break(w, f, target, (int32_t)value, false);
+    else global_prop(w, f, id, value);  // everything else
 }
 
 static void run_both_passes(T6World *w, uint16_t id, uint32_t value, T6Fighter *f, T6CueKey key) {
@@ -780,9 +785,11 @@ void t6_sound_ids_clear(T6Fighter *f) {
 // The object effect updates are presentation, left out.
 void t6_props_pass(T6World *w, bool fighters_blocked, T6PropPass pass) {
     if (fighters_blocked) return;  // no properties while fighters are blocked
-    if (pass == T6_PASS_LOGIC)  // once per update the remembered sound ids reset, so a sound can play again
+    if (pass == T6_PASS_LOGIC) {  // once per update the remembered sound ids reset, so a sound can play again
         for (int index = 0; index < T6_FIGHTER_COUNT; index++)  // every fighter forgets the sounds they played
             t6_sound_ids_clear(w->fighters[index]);
+        t6_break_pass(w);
+    }
     for (int index = 0; index < T6_FIGHTER_COUNT; index++)  // each fighter runs their list
         t6_props_tick(w, w->fighters[index], pass);
 }

@@ -177,7 +177,7 @@ struct T6Fighter {
     float drift_speed;
     float scale_xz_add;          // extra horizontal root scale
     T6Vec3 velocity;
-    float landing_y;             // root height at the landing frame of a launch
+    float landing_y;             // height of the root over the floor at the landing frame of a launch
     float wall_factor;           // facing-to-wall factor
     float distance;              // distance to the opponent
     float distance2;             // second distance
@@ -343,6 +343,9 @@ struct T6Fighter {
     int16_t wall_angles[2];
     int16_t wall_history_count;
     int8_t wall_bits[6];         // per-joint wall side bits
+    int16_t last_wall;           // the wall a hit last pushed this fighter into, -1 none (P+0x704 holds its break id)
+    uint8_t wall_break_fired;    // a wall break fired: requirement 0x97 (P+0x258 bit 19); a move change keeps it, a round clears it
+    int16_t floor_break_frames;  // frames until the floor breaks after a wall break (P+0x724); 0: none
     uint8_t stage_hit_new;
     uint8_t input_window;        // the cancel scan saw a T6_OPTION_INPUT entry in its window, or looked ahead
     uint8_t lookahead;           // the cancel scan looked ahead

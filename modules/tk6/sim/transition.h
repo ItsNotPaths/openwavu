@@ -22,6 +22,7 @@ enum T6TransitionClass : uint8_t {
     TRANSITION_THROWER,  // frame 1; the thrower's side of a throw, linked to the opponent
     TRANSITION_THROWN,   // frame 1; the victim of a throw
     TRANSITION_JUGGLE,   // the frame the reaction asks for; the launch starts
+    TRANSITION_DROP,     // frame 1; the fighter falls to the floor level below (a floor break, TK6 class 9)
 };
 
 // Motion codes (transition bits 0..5) that the sim acts on. Code 0 and the codes from MOTION_CODE_END on leave the tracking as it is.

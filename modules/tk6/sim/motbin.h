@@ -91,6 +91,9 @@ enum : uint16_t {
     T6_ALIAS_GUARD_AIR = T6_ALIAS_BASE + 35,   // a guarded hit in the air
     T6_ALIAS_KEEPS_BOUND = T6_ALIAS_BASE + 36,  // a plain cancel into these keeps the bound, as into the launches
     T6_ALIAS_KEEPS_BOUND_LAST = T6_ALIAS_BASE + 38,
+    T6_ALIAS_FLOOR_FALL = T6_ALIAS_BASE + 36,    // a floor break drops a fighter on its feet, and the victim's opponent
+    T6_ALIAS_FLOOR_FALL_OFF_FEET = T6_ALIAS_BASE + 37,  // the victim down or in the air: + 1 lying (STATE_DOWNED), + 2 by a
+                                                        // break property value other than 0 (aliases 37..40)
     T6_ALIAS_THROW_CLASH = T6_ALIAS_BASE + 43,  // both fighters threw at once
     T6_ALIAS_AWAY = T6_ALIAS_BASE + 44,  // the fighter out of focus during an intro (a slot holding the idle)
     T6_ALIAS_FORCED_REACTION = T6_ALIAS_BASE + 63,  // reactions the attacker's campaign item states force: not in versus

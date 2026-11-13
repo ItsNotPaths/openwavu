@@ -42,6 +42,7 @@ typedef struct {
     void *context;
 } T6ReactionHooks;
 
+enum { T6_WALL_LIMIT = 128 };  // walls of a stage, all levels (T6World.wall_damage); stage 03 has 66
 enum { T6_FIGHTER_COUNT = 2 };  // the fighters of a match: the loops over fighters run to this
 enum { T6_MODE_PRACTICE = 8 };  // T6World.mode of practice: health 0 is no KO
 
@@ -64,6 +65,9 @@ typedef struct T6World {
     T6Fighter *extras;          // PL[2], extra k at extras[k]
     uint32_t extra_count;
     int32_t floor_disabled;     // nonzero = floor height 0
+    int32_t floor_level;        // the floor level the fighters are on: floor breaks step it down, rounds keep it
+    bool floor_break_tested;    // a floor break was tried this update: one try an update (the game's latch at 0xaa5d90)
+    int32_t wall_damage[T6_WALL_LIMIT];  // hit power each wall has taken; past its surface's health it is gone. Rounds keep it
     const struct T6EffectHitboxes *effect_hitboxes;  // per side
     float distance;             // xz distance of the fighters' base positions
     float arena_centre[4];      // {x, 0, z, 1}: kept across frames, set by the arena pass

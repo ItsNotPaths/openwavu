@@ -9,6 +9,7 @@
 #include "sim/fighter.h"
 #include "sim/math.h"
 #include "sim/pose.h"
+#include "sim/stage.h"
 #include "sim/tracking.h"
 #include "sim/units.h"
 
@@ -197,7 +198,7 @@ void t6_juggle_launch(const T6World *w, T6Fighter *defender, const T6Reaction *r
     t6_anim_sample_root(t6_anim_at(w, defender->pending_move), (float)sample_at, root);
     t6_pose_scale_root(root, defender->scale_xz, defender->scale_xz_add, defender->scale_y);  // scale it to this fighter's body
     defender->landing_y = root[0].y + root[1].y;  // height of the root at the landing frame
-    int32_t y_end = t6_fctiwz(defender->landing_y);  // height they land at
+    int32_t y_end = t6_fctiwz(defender->landing_y + t6_level_floor(w));  // height they land at
 
     int16_t away_angle = t6_angle_offset(defender->target_angle, HALF_TURN);  // away from the target, half a turn around
     float away = t6_angle_to_rad(away_angle);

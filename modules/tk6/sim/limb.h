@@ -134,9 +134,9 @@ typedef struct {
 bool t6_limb_floor(T6LimbState *limbs, int32_t limb_index, float radius, T6Vec4 *point, const T6Vec4 *probe, const T6Vec4 *probe2,
                    bool paused, const T6World *w, float origin_y);
 
-// Hip drop: lowers the body (base y, root world y) toward the floor target and sets the pelvis and spine
-// twists (T6HipDrop). The limb_env's `hip_bias` adds the foot height to the target.
-void t6_limb_drop(const T6LimbRig *limb_rig, T6LimbBody *body);
+T6Bone *t6_limb_bones(const T6LimbRig *limb_rig);  // bone records of the rig's skeleton (A or B)
+uint32_t t6_floor_cache_kind(int32_t material);     // T6FloorCache.kind of a floor material
+bool t6_floor_cache_special(uint32_t kind);         // the cached floor is the special floor
 
 // The limb pass of one skeleton: worlds, limb offsets and their hitbox aims, hip drop and twists, legs, toes,
 // neck, head, arms. `mode` is the key decoder mode (the aim prediction samples the anim).

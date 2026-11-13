@@ -6,7 +6,7 @@ import tk5_convert "../tk5"
 
 // What a converter did with a TK6 number the sim has no exact match for. Counts are by the TK6 number.
 Fallback :: enum {
-	// (hole tk6-open-requirements :tags (tk6 sim) :sev gap) never true still: 0x13b..0x13d, 0x142 (218 versus uses, the item moves: count of worn parts whose record byte +9 is the kind of table 0x8f5164[param]; needs a part kind column, that table, the worn parts of the loadout and a sim count; the sim has default costumes only), 0x97 (42: a wall break fired, P+0x258 bit 19 from property 0x80aa when the touched wall's counter P+0x704 runs out; needs breakable walls with counters in the stage data and the break itself); the rest sit behind scenario tests or only in campaign sets (tk6decomp requirements.md "Open ids in versus").
+	// (hole tk6-open-requirements :tags (tk6 sim) :sev gap) never true still: 0x13b..0x13d, 0x142 (218 versus uses, the item moves: count of worn parts whose record byte +9 is the kind of table 0x8f5164[param]; needs a part kind column, that table, the worn parts of the loadout and a sim count; the sim has default costumes only); the rest sit behind scenario tests or only in campaign sets (tk6decomp requirements.md "Open ids in versus").
 	Requirement_Open,      // the state it reads has no sim field: never true
 	Requirement_Unknown,   // in no table: never true
 	Requirement_Campaign,  // a Scenario Campaign or object test: never true in versus
@@ -76,6 +76,7 @@ REQUIREMENT_NEW := [?]Pair{
 	// the third facing hit copy: as its twin, but an attack the opponent hides counts unless its hit is harmless
 	{0x181, 357}, {0x182, 358}, {0x183, 359}, {0x184, 360}, {0x185, 361}, {0x186, 362}, {0x187, 363}, {0x188, 364},
 	{0x189, 365}, {0x18a, 366}, {0x18b, 367}, {0x18c, 368},
+	{0x97, 369},  // a wall break fired (P+0x258 bit 19, property 0x80aa)
 	{0x1, REQUIREMENT_NEVER}, {0x28, REQUIREMENT_NEVER}, {0x11f, REQUIREMENT_NEVER}, {0x145, REQUIREMENT_ALWAYS},
 }
 
@@ -91,7 +92,7 @@ REQUIREMENT_CAMPAIGN := [?]u32{0x146, 0x147, 0x148, 0x149, 0x14a, 0x14b, 0x157, 
 // The state they read has no sim field (tk6decomp docs/requirements.md "Open ids in versus").
 @(private, rodata)
 REQUIREMENT_OPEN := [?]Run{
-	{0x30, 0x30, 0}, {0x65, 0x67, 0}, {0x96, 0x97, 0}, {0x120, 0x121, 0}, {0x13b, 0x13d, 0}, {0x142, 0x142, 0},
+	{0x30, 0x30, 0}, {0x65, 0x67, 0}, {0x96, 0x96, 0}, {0x120, 0x121, 0}, {0x13b, 0x13d, 0}, {0x142, 0x142, 0},
 	{0x14d, 0x156, 0}, {0x159, 0x15a, 0},
 }
 
@@ -161,6 +162,8 @@ PROPERTY_RUNS := [?]Run{
 	{0x816f, 0x816f, 0x8171},  // arm hurtboxes off
 	{0x8123, 0x8123, 0x8172},  // two hurtboxes higher
 	{0x8096, 0x8096, 0x8173},  // push points behind their bones
+	{0x80aa, 0x80aa, 0x8174},  // wall break: the wall last hit into takes the break power; value: frames to the floor break
+	{0x80c7, 0x80c7, 0x8175},  // floor break: a knockdown or bound on a floor break area
 	{PROPERTY_TRACK, PROPERTY_TRACK, SIM_PROPERTY_TRACK},
 }
 

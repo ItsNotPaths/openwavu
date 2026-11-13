@@ -31,6 +31,7 @@ typedef struct { float x, y, z; } T6Vec3;
 }
 
 [[nodiscard]] static inline T6Vec3 vec3_of(T6Vec4 vector) { return (T6Vec3){vector.x, vector.y, vector.z}; }  // w dropped
+[[nodiscard]] static inline T6Vec3 mat4_translation(const T6Mat4 *matrix) { return (T6Vec3){matrix->m[3][0], matrix->m[3][1], matrix->m[3][2]}; }
 [[nodiscard]] static inline T6Vec4 vec4_of(T6Vec3 vector, float w) { return (T6Vec4){{vector.x, vector.y, vector.z, w}}; }
 
 [[nodiscard]] static inline T6Vec4 vec4_add(T6Vec4 left, T6Vec4 right) {

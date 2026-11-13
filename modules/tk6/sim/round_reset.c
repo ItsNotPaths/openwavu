@@ -14,6 +14,7 @@
 #include "sim/properties.h"
 #include "sim/rng.h"
 #include "sim/round.h"
+#include "sim/stage.h"
 #include "sim/transition.h"
 #include "sim/vec.h"
 
@@ -87,9 +88,10 @@ static void step_back(T6World *w, T6Fighter *f) {
     t6_vec_add(&step, &to_first, &first_to_last);  // how far the fighter travels from here through the move
     t6_round_stand_at(f, f->position.x - step.x, f->position.z - step.z);  // start that far back
     if (f->kind != 0) return;  // extras keep their height
-    f->position.y = 0.0f;  // a fighter starts on the floor
-    f->previous_position.y = 0.0f;
-    f->base_position.y = 0.0f;
+    float floor = t6_level_floor(w);  // a fighter starts on the floor of the level
+    f->position.y = floor;
+    f->previous_position.y = floor;
+    f->base_position.y = floor;
     t6_root_from_base(f);  // the root follows the base position
 }
 
@@ -104,6 +106,9 @@ static void clear_wall_and_push_history(T6Fighter *f) {
         f->previous_sphere[sphere].w = f->base_position_w;
     }
     f->push = (T6Vec3){};  // no push from the other fighter
+    f->last_wall = -1;
+    f->wall_break_fired = 0;
+    f->floor_break_frames = 0;
     t6_push_init(f);
     t6_previous_root(f);
 }

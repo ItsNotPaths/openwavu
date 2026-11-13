@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "sim/bones.h"
+#include "sim/hip_drop.h"
 #include "sim/hit.h"
 #include "sim/math.h"
 #include "sim/quat.h"
@@ -16,7 +17,6 @@ typedef float Row[4];
 
 static T6Vec4 *row(T6Mat4 *matrix, int index) { return (T6Vec4 *)matrix->m[index]; }
 static const T6Vec4 *crow(const T6Mat4 *matrix, int index) { return (const T6Vec4 *)matrix->m[index]; }
-static T6Vec3 translation(const T6Mat4 *matrix) { return vec3_of(*crow(matrix, 3)); }
 static void copy_rows(T6Mat4 *to, const T6Mat4 *from, int count) { memcpy(to->m, from->m, (size_t)count * sizeof(Row)); }
 
 // stack = matrix * stack on the matrix stack
@@ -26,9 +26,8 @@ static void premultiply(T6Mat4 *stack, const T6Mat4 *matrix) { t6_mat_multiply(s
 
 static const float CONTACT_R2 = 100.0f;
 enum { CACHE_MATERIAL_SHIFT = 24 };  // T6FloorCache.kind keeps the material in bits 24..27
-static uint32_t cache_kind(int32_t material) { return (uint32_t)material << CACHE_MATERIAL_SHIFT; }
-static bool special_floor(uint32_t kind) { return kind >> CACHE_MATERIAL_SHIFT == T6_MATERIAL_OBJECT_FLOOR; }
-enum { SPECIAL_FLOOR_LIST = 1 };  // the floor list that holds the special floor
+uint32_t t6_floor_cache_kind(int32_t material) { return (uint32_t)material << CACHE_MATERIAL_SHIFT; }
+bool t6_floor_cache_special(uint32_t kind) { return kind >> CACHE_MATERIAL_SHIFT == T6_MATERIAL_OBJECT_FLOOR; }
 
 // raise the point by the floor's excess over `level`; the push keeps 0.4 of the move
 static void lift(T6Limb *limb, T6Vec4 *point, const T6Vec4 *start, float *probe_y, float *other_y, float level, float y) {
@@ -62,7 +61,7 @@ bool t6_limb_floor(T6LimbState *limbs,  // keep a limb above the floor; true whe
     T6StageHeight floor =  // floor height and kind under the probe
         t6_stage_height(w, vec3_of(probe_at));
     cache->y = floor.y;
-    cache->kind = cache_kind(floor.material);
+    cache->kind = t6_floor_cache_kind(floor.material);
     float level = cache->y + radius;  // the level the limb must stay above: floor plus radius
     T6Vec3 offset_xz = vec3_subtract(vec3_of(moved_point), limb->contact);
     bool near =  // near = within the contact distance (squared under 100) of the last contact point
@@ -88,14 +87,14 @@ bool t6_limb_floor(T6LimbState *limbs,  // keep a limb above the floor; true whe
             lift(limb, &moved_point, &start, &probe2_at.y, &probe_at.y, level2, probe2_at.y);
     }
 
-    if (special_floor(cache->kind)) {  // if the floor under the probe is the special floor
+    if (t6_floor_cache_special(cache->kind)) {  // if the floor under the probe is the special floor
         float y = point->y;
         if (near && fabsf(y - limb->special_y) <= 10.0f) {  // if near and the height is within 10 of the last special floor query
             limbs->below_special[0] |= limbs->below_special[1] & bit;
         } else {
             limb->special_y = y;
             cache->special_y =  // ask the stage for the special floor height under the probe
-                t6_stage_special(w, vec3_of(probe_at), SPECIAL_FLOOR_LIST);
+                t6_stage_special(w, vec3_of(probe_at), T6_SPECIAL_FLOOR_LIST);
             if (!(probe_at.y >= radius + cache->special_y))  // under the special floor plus radius: mark near it
                 limbs->below_special[0] |= bit;
         }
@@ -251,11 +250,11 @@ void t6_limb_two_bone(T6Mat4 *upper, T6Mat4 *lower, const T6Mat4 *parent, float 
 
 // --- leg and arm
 
-static T6Bone *bones(const T6LimbRig *limb_rig) { return limb_rig->skeleton ? limb_rig->rig->bones_b : limb_rig->rig->bones_a; }
+T6Bone *t6_limb_bones(const T6LimbRig *limb_rig) { return limb_rig->skeleton ? limb_rig->rig->bones_b : limb_rig->rig->bones_a; }
 static const int8_t *parents(const T6LimbRig *limb_rig) { return limb_rig->skeleton ? limb_rig->skel->parent_b : limb_rig->skel->parent_a; }
 
 void t6_limb_world_of(const T6LimbRig *limb_rig, int32_t bone) {
-    T6Bone *rig_bones = bones(limb_rig);
+    T6Bone *rig_bones = t6_limb_bones(limb_rig);
     int8_t parent = parents(limb_rig)[bone];
     T6Mat4 world_matrix =  // parent's world matrix, or the rig root's if no parent
         parent < 0 ? limb_rig->rig->root.world : rig_bones[parent].world;
@@ -263,7 +262,7 @@ void t6_limb_world_of(const T6LimbRig *limb_rig, int32_t bone) {
     rig_bones[bone].world = world_matrix;
 }
 
-static T6Vec4 *world_position(const T6LimbRig *limb_rig, int32_t bone) { return row(&bones(limb_rig)[bone].world, 3); }
+static T6Vec4 *world_position(const T6LimbRig *limb_rig, int32_t bone) { return row(&t6_limb_bones(limb_rig)[bone].world, 3); }
 
 // point + now - before, lane by lane; w kept
 static void follow(T6Vec4 *point, const T6Vec4 *now, const T6Vec4 *before) {
@@ -276,7 +275,7 @@ static void follow(T6Vec4 *point, const T6Vec4 *now, const T6Vec4 *before) {
 
 // upper and lower solved to reach the end bone's (moved) position; the end keeps its world rotation
 void t6_limb_reach(const T6LimbRig *limb_rig, int32_t upper, int32_t lower, int32_t end, int32_t segment, bool flip) {
-    T6Bone *rig_bones = bones(limb_rig);
+    T6Bone *rig_bones = t6_limb_bones(limb_rig);
     int8_t base = parents(limb_rig)[upper];
     t6_limb_two_bone(&rig_bones[upper].local, &rig_bones[lower].local,  // solve upper and lower so the chain reaches the end bone
         &rig_bones[base].world, limb_rig->state->segment_length[segment],
@@ -312,7 +311,7 @@ void t6_limb_arm(const T6LimbRig *limb_rig, int32_t arm) {
     int32_t upper = ARMS_OF[arm].upper, hand = ARMS_OF[arm].hand;
     T6Vec4 *hand_at = world_position(limb_rig, hand);
     float radius =  // radius = 50 plus 100 times how upright the hand's x axis points
-        fmaf(fabsf(bones(limb_rig)[hand].world.m[0][1]), 100.0f, 50.0f);
+        fmaf(fabsf(t6_limb_bones(limb_rig)[hand].world.m[0][1]), 100.0f, 50.0f);
     if (t6_limb_floor(limb_rig->state, LIMB_R_HAND + arm, radius, hand_at, hand_at, NULL, limb_rig->paused, limb_rig->world, limb_rig->world->limb_env.floor.origin_y)) t6_limb_reach(limb_rig, upper, ARMS_OF[arm].forearm, hand, 2, false);
 }
 
@@ -324,10 +323,10 @@ void t6_limb_neck(const T6LimbRig *limb_rig) {
         120.0f, neck, neck, NULL, limb_rig->paused, limb_rig->world, limb_rig->world->limb_env.floor.origin_y)) return;
     T6Vec4 from_chest, local_offset;
     t6_vec_subtract(&from_chest, neck, world_position(limb_rig, 2));  // offset from the chest to the neck
-    T6Mat4 inverse = bones(limb_rig)[1].world;
+    T6Mat4 inverse = t6_limb_bones(limb_rig)[1].world;
     t6_mat_inverse(&inverse);
     t6_vec_times_mat(&local_offset, &from_chest, &inverse);
-    t6_mat_frame_turn_x(&bones(limb_rig)[2].local, &local_offset);  // turn the chest bone so it points along that offset
+    t6_mat_frame_turn_x(&t6_limb_bones(limb_rig)[2].local, &local_offset);  // turn the chest bone so it points along that offset
     for (int32_t bone = 2; bone <= 4; bone++)  // update world matrices of the chest, neck and head
         t6_limb_world_of(limb_rig, bone);
 }
@@ -338,14 +337,14 @@ void t6_limb_head(const T6LimbRig *limb_rig) {
     float probe_length = sqrtf(t6_vec_dot3(&limbs->head_probe, &limbs->head_probe));
     float inverse_probe_length = probe_length == 0.0f ? 0.0f : 1.0f / probe_length;
     T6Vec4 probe_at;
-    t6_vec_times_mat(&probe_at, &limbs->head_probe, &bones(limb_rig)[BONE_HEAD].world);
+    t6_vec_times_mat(&probe_at, &limbs->head_probe, &t6_limb_bones(limb_rig)[BONE_HEAD].world);
     float start_y = probe_at.y;
     if (!limb_rig->paused) {  // if the game is not paused
         if (t6_limb_floor(limbs, LIMB_HEAD, limbs->head_probe_radius,  // floor moved the head probe
             &probe_at, &probe_at, NULL, false, limb_rig->world, limb_rig->world->limb_env.floor.origin_y)) {
             float sine = inverse_probe_length * fabsf(probe_at.y - start_y);  // lean sine = height change over probe length
             if (!(sine <= 0.866025388f)) sine = 0.866025388f;  // cap the sine at that of 60 degrees
-            if (bones(limb_rig)[BONE_CHEST].world.m[1][1] < 0.0f) sine = -sine;  // flip if the chest's y axis points down
+            if (t6_limb_bones(limb_rig)[BONE_CHEST].world.m[1][1] < 0.0f) sine = -sine;  // flip if the chest's y axis points down
             float kept = *tilt * 0.7f;  // keep 0.7 of the old tilt
             *tilt = fmaf(t6_asin(sine), 0.3f, kept);  // add 0.3 of the new angle
         } else {
@@ -354,14 +353,14 @@ void t6_limb_head(const T6LimbRig *limb_rig) {
     }
     T6Mat4 tilt_turn;
     t6_mat_z_turn(&tilt_turn, *tilt);
-    t6_mat_rotation_product(&bones(limb_rig)[BONE_NECK].local,  // apply the tilt to the neck bone
-        &bones(limb_rig)[BONE_NECK].local, &tilt_turn);
+    t6_mat_rotation_product(&t6_limb_bones(limb_rig)[BONE_NECK].local,  // apply the tilt to the neck bone
+        &t6_limb_bones(limb_rig)[BONE_NECK].local, &tilt_turn);
 }
 
 void t6_limb_toe(const T6LimbRig *limb_rig, int32_t toe, const T6Vec4 *before, bool hold, float hold_angle) {
     const typeof(LEGS[0]) *leg_bones = &LEGS[toe];
     int32_t foot = leg_bones->foot, bone = leg_bones->toe, sole = leg_bones->sole;
-    T6Bone *rig_bones = bones(limb_rig);
+    T6Bone *rig_bones = t6_limb_bones(limb_rig);
     world_position(limb_rig, sole)->y +=  // sole rises by as much as the foot was lifted
         world_position(limb_rig, foot)->y - before->y;
     T6Vec4 tip;
@@ -382,126 +381,6 @@ void t6_limb_toe(const T6LimbRig *limb_rig, int32_t toe, const T6Vec4 *before, b
     T6Mat4 turn;
     t6_mat_z_turn(&turn, angle);
     t6_mat_rotation_product(&rig_bones[bone].local, &turn, &rig_bones[bone].local);  // apply it to the toe bone
-}
-
-// --- hip drop
-
-
-// smoothed toward asin of the floor's rise over the distance from `from` to the base point at `level`
-static float drop_twist(float twist, const T6Vec4 *from, T6Vec3 base, float level, float origin_y) {
-    T6Vec4 from_floor = *from, base_at = {{base.x, level, base.z, 0.0f}}, reach;
-    from_floor.y = origin_y;
-    t6_vec_subtract(&reach, &base_at, &from_floor);
-    float sine =  // sine of the floor slope = floor rise over the distance
-        t6_asin((level - origin_y) / t6_length3(reach.x, reach.y, reach.z));
-    float add;
-    if (!(sine <= 1.0f)) add = 0.2f;  // if the sine is over 1 (or not a number), add 0.2
-    else if (sine < -1.0f) add = -0.2f;  // if the sine is under minus 1, add minus 0.2
-    else add = sine * 0.2f;  // else add 0.2 of the sine
-    return fmaf(twist, 0.8f, add);  // keep 0.8 of the old twist and add the new amount
-}
-
-// take the candidate (floor level y) when it beats `best` and the drop; the code's two compare forms differ on NaN
-static void raise_drop(float *best, float *level, float candidate, float y, float drop, bool nan_takes) {
-    bool beats =  // beats = candidate is higher than best (compare form depends on nan_takes)
-        nan_takes ? !(*best >= candidate) : *best < candidate;
-    if (beats && !(candidate <= drop)) {  // if it beats best and is above the drop
-        *best = candidate;
-        *level = y;
-    }
-}
-
-// the drop the body should have this frame (T6HipDrop)
-static void update_drop(const T6LimbRig *limb_rig, T6LimbBody *body) {
-    T6LimbState *limbs = limb_rig->state;
-    const T6LimbEnv *env = &limb_rig->world->limb_env;
-    const T6Floor *env_floor = &env->floor;
-    const T6Bone *rig_bones = bones(limb_rig);
-    T6HipDrop *hip = &limbs->drop;
-    float right_foot_up = rig_bones[16].world.m[0][1], left_foot_up = rig_bones[20].world.m[0][1];  // how much the feet point up
-    float low = right_foot_up < left_foot_up ? right_foot_up : left_foot_up;
-    float bias = (low + low) + 1.0f;  // char 13 would take 0 here, but its check always says no
-    if (bias < 0.0f) bias = limbs->heights.leg_reach * -bias;  // if the bias is negative, scale it by the leg reach
-    float target =  // target = the opponent's last drop if set, else the floor at the stage origin
-        body->hip_drop_from_opponent ? limb_rig->opponent->drop_last : env_floor->origin_y;
-    if (env->hip_bias) target += bias;  // if hip bias is on, add the foot bias to the target
-    if (target < 0.0f) {  // if the target is under zero
-        target = env_floor->origin_y;
-        if (!(target >= 0.0f)) target = 0.0f;
-    }
-
-    float y = hip->height + body->position_y;  // y = last drop height plus the body's y position
-    hip->height = y;
-    if (env->hip_snap || limb_rig->drop->reset) {  // if a round reset forces a snap or the drop was reset
-        hip->height = target;
-        limb_rig->drop->reset = 0;
-    } else if (target >= y) {  // else if the target is at or above y (the floor rises)
-        hip->fall_speed = 0.0f;
-        hip->height = fmaf(y, 0.2f, target * 0.8f);  // height = 0.2 of y plus 0.8 of the target
-    } else {
-        hip->fall_speed = hip->fall_speed - 6.5333333f;  // fall speed grows by 6.5333
-        if (target > hip->fall_speed + y)  // if the fall would pass the target, land exactly on it
-            hip->fall_speed = target - y;
-        hip->height = y + hip->fall_speed;
-    }
-
-    // the floor under the base, the shins against the stage floor
-    T6FloorCache *hips_floor = &limbs->floor[LIMB_HIPS];
-    T6Vec3 base = translation(&limb_rig->rig->root.local);  // the base position
-    T6StageHeight floor = t6_stage_height(limb_rig->world, base);  // floor height and material under the base
-    hips_floor->y = floor.y;
-    hips_floor->kind = cache_kind(floor.material);
-    // highest of: the floor under the base + 140, the shins over the stage floor + 130 (upright, no state bits)
-    float best = env_floor->none_y, level = env_floor->none_y;  // best and level start at the no-floor height
-    raise_drop(&best, &level,  // candidate: floor under the base minus base y plus 140
-        (hips_floor->y - base.y) + 140.0f, hips_floor->y, hip->height, true);
-    if (!(fabsf(rig_bones[13].world.m[0][1]) >= 0.707106769f) &&  // pelvis x axis over 45 degrees off vertical and body state 0
-        body->state == 0) {
-        float ground_y = env_floor->origin_y;
-        raise_drop(&best, &level,  // candidate from the right shin: floor minus its height plus 130
-            (ground_y - rig_bones[15].world.m[3][1]) + 130.0f, ground_y, hip->height, true);
-        raise_drop(&best, &level,  // same for the left shin, other compare form
-            (ground_y - rig_bones[19].world.m[3][1]) + 130.0f, ground_y, hip->height, false);
-    }
-    if (best <= 0.0f) {  // if no candidate won
-        hip->pelvis_twist = hip->pelvis_twist * 0.8f;  // pelvis twist fades by 0.8
-        hip->spine_twist = hip->spine_twist * 0.8f;
-    } else {  // else a floor candidate won
-        limbs->below[0] |= 1u << LIMB_HIPS;  // mark the hips as near the floor
-        hip->height = best;
-        hip->fall_speed = -6.5333333f;
-        hip->pelvis_twist = drop_twist(hip->pelvis_twist,  // pelvis twist follows the floor slope, measured from the left foot
-            (const T6Vec4 *)rig_bones[20].world.m[3], base, level, env_floor->origin_y);
-        hip->spine_twist = drop_twist(hip->spine_twist,  // spine twist follows the floor slope, measured from the neck
-            (const T6Vec4 *)rig_bones[3].world.m[3], base, level, env_floor->origin_y);
-    }
-    hip->height = hip->height - body->position_y;  // store the height without the body's y position
-}
-
-void t6_limb_drop(const T6LimbRig *limb_rig, T6LimbBody *body) {
-    T6LimbState *limbs = limb_rig->state;
-    T6FloorCache *hips_floor = &limbs->floor[LIMB_HIPS];
-    T6HipDrop *hip = &limbs->drop;
-    if (body->move->flags & 8) {  // the drop follows the floor under the anchor
-        T6Vec4 anchor = {{body->anchor_x, 0.0f, body->anchor_z, 0.0f}};  // y, w: stack leftovers in the game
-        T6StageHeight floor = t6_stage_height(limb_rig->world, vec3_of(anchor));
-        hips_floor->y = hip->height = floor.y;  // drop height and cache height = the floor under the anchor
-        hips_floor->kind = cache_kind(floor.material);
-        if (special_floor(hips_floor->kind))  // if that floor is the special floor, look up its height
-            hips_floor->special_y = t6_stage_special(limb_rig->world, vec3_of(anchor), SPECIAL_FLOOR_LIST);
-        return;
-    }
-    if (!limb_rig->paused) update_drop(limb_rig, body);  // if not paused, update the drop height
-    T6Rig *rig = limb_rig->rig;
-    rig->root.local.m[3][1] = rig->root.local.m[3][1] + hip->height;  // raise the base's local y by the drop height
-    rig->root.world.m[3][1] = rig->root.world.m[3][1] + hip->height;
-    if (limb_rig->skeleton == 1) limb_rig->drop->drop_b = hip->height;  // on skeleton B, remember this drop
-    if (special_floor(hips_floor->kind)) {  // if the hips stand on the special floor
-        hips_floor->special_y =  // look up the special floor height under the base
-            t6_stage_special(limb_rig->world, translation(&rig->root.local), SPECIAL_FLOOR_LIST);
-        if (!(rig->root.local.m[3][1] >= hips_floor->special_y + 140.0f))  // under special floor plus 140: mark hips near it
-            limbs->below_special[0] |= 1u << LIMB_HIPS;
-    }
 }
 
 // --- the pass
@@ -641,7 +520,7 @@ static void aim(const T6LimbRig *limb_rig, const T6LimbBody *body) {
 // turn bone (13 or 1) by `angle` about its world z, or the horizontal axis normal to its world x when x is not vertical
 static void twist(const T6LimbRig *limb_rig, int32_t bone, float angle, const T6Mat4 *inverse_root) {
     if (fabsf(angle) <= EPSILON) return;  // ignore tiny angles
-    T6Bone *twisted = &bones(limb_rig)[bone];
+    T6Bone *twisted = &t6_limb_bones(limb_rig)[bone];
     const T6Mat4 *world_matrix = &twisted->world;
     T6Vec4 axis, axis_turn, world_turn;
     if (fabsf(world_matrix->m[0][1]) < 0.999989986f) {  // if the bone's x axis is not near vertical
@@ -681,7 +560,7 @@ void t6_limb_pass(const T6LimbRig *limb_rig, T6LimbBody *body) {
     }
     t6_limb_drop(limb_rig, body);  // lower the body toward the floor
 
-    T6Mat4 inverse_root = bones(limb_rig)[0].world;
+    T6Mat4 inverse_root = t6_limb_bones(limb_rig)[0].world;
     t6_mat_inverse(&inverse_root);
     twist(limb_rig, BONE_PELVIS, limbs->drop.pelvis_twist, &inverse_root);  // twist the pelvis by its twist
     twist(limb_rig, BONE_SPINE, limbs->drop.spine_twist, &inverse_root);
@@ -735,7 +614,7 @@ void t6_limb_init(const T6LimbRig *limb_rig, const T6LimbBody *body) {
     T6LimbState *limbs = limb_rig->state;
     T6Rig *rig = limb_rig->rig;
     T6LimbEnv *env = &limb_rig->world->limb_env;
-    const T6Bone *rig_bones = bones(limb_rig);
+    const T6Bone *rig_bones = t6_limb_bones(limb_rig);
     T6Mat4 *base = &rig->root.local, *root_world = &rig->root.world;
     T6Floor *env_floor = &env->floor;
     if (env->floor_origin) {  // if the origin floor follows the fighter
@@ -754,21 +633,22 @@ void t6_limb_init(const T6LimbRig *limb_rig, const T6LimbBody *body) {
     float reach =  // leg length from the hip to the sole
         ((rig_bones[23].local.m[3][0] + rig_bones[16].local.m[3][0]) + rig_bones[15].local.m[3][0]) + rig_bones[14].local.m[3][0];
     limbs->heights.leg_reach = fmaf(body->scale_base, -BASE_LIFT, reach);
-    float *head_z = &bones(limb_rig)[BONE_HEAD_END].local.m[3][2];  // head end point
+    float *head_z = &t6_limb_bones(limb_rig)[BONE_HEAD_END].local.m[3][2];  // head end point
     if (*head_z < MIN_HEAD_END) *head_z = HEAD_END;  // if the head end is too short, set it to 150
     limb_rig->drop->reset = 1;  // ask the next drop update to take its target at once
     for (int limb_index = 0; limb_index < T6_LIMB_COUNT; limb_index++) clear_limb(&limbs->limb[limb_index], env_floor->none_y);
 
     base->m[3][0] = root_world->m[3][0] = body->position_x;  // base x at the fighter's x
     base->m[3][2] = root_world->m[3][2] = body->position_z;
-    float floor_y = t6_stage_floor(limb_rig->world, translation(base));  // floor height under the base
-    limbs->drop.height = floor_y;
-    base->m[3][1] =  // base y = floor plus the fighter's y plus the base lift
-        root_world->m[3][1] = (floor_y + body->position_y) + BASE_LIFT;
+    float floor_y = t6_stage_floor(limb_rig->world, mat4_translation(base));  // floor height under the base
+    float level_floor = t6_level_floor(limb_rig->world), body_y = body->position_y - level_floor;  // over the level's floor
+    limbs->drop.height = floor_y - level_floor - body_y;
+    base->m[3][1] =  // base y = floor plus the fighter's height over it plus the base lift
+        root_world->m[3][1] = (floor_y + body_y) + BASE_LIFT;
     for (int limb_index = 0; limb_index < T6_LIMB_COUNT; limb_index++)  // every floor cache starts at the floor height
         limbs->floor[limb_index] = (T6FloorCache){0, floor_y, floor_y};
     limbs->drop.fall_speed = limbs->drop.pelvis_twist = limbs->drop.spine_twist = 0.0f;
-    limbs->drop_last = floor_y;
+    limbs->drop_last = floor_y - level_floor;
     limbs->heights.head_tilt = 0.0f;
     static const int8_t SEGMENT_BONE[5] = {15, 16, 7, 8, 3};  // thigh, shin, upper arm, forearm, neck
     float *length = limbs->segment_length;

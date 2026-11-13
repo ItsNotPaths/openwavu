@@ -24,6 +24,7 @@ void t6_move_step(T6World *w, T6Fighter *f) {
 }
 
 // The fighters do not move while frozen (the flashback).
+// (hole tk6-nancy-stage-ko :tags (tk6 sim) :needs tk6-special-hit-points :sev gap) stage 12 only: NANCY's opponent falls to the lower level and is KO'd (health 0) when inside a cone under her model locator 0x3c (height > 300, 0.9 x ground distance <= height), on the ground and on the upper floor (FUN_0020c6c0, right after the movement; tk6decomp data.md "Stage 12"); the sim has no model locators.
 void t6_movement_pass(T6World *w) {
     if (!t6_phase_frozen(w))
         for (int side = 0; side < T6_FIGHTER_COUNT; side++) t6_move_step(w, w->fighters[side]);

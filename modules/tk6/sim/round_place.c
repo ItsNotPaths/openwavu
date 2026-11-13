@@ -41,14 +41,27 @@ static void face(T6Fighter *f, int16_t angle, float radians) {
 static void face_raw(T6Fighter *f, float radians) { face(f, angle_of(radians), radians); }  // to binary angle, then face
 static void face_snapped(T6Fighter *f, int16_t angle) { face(f, angle, t6_angle65535_to_rad(angle)); }  // to radians, then face
 
-// The record the start index picks from a list, or NO_START when the list is empty.
+static int32_t points_on_level(const T6World *w, T6StartList list) {
+    int32_t count = 0;
+    for (int32_t point = 0; point < list.count; point++) count += list.points[point].level == w->floor_level;
+    return count;
+}
+
+// The record-th point of the list on the current level (posf picks its table by level, FUN_0019b6ec).
+static T6StartPoint point_on_level(const T6World *w, T6StartList list, int32_t record) {
+    for (int32_t point = 0; point < list.count; point++)
+        if (list.points[point].level == w->floor_level && record-- == 0) return list.points[point];
+    return NO_START;
+}
+
+// The record the start index picks from a list on the current level, or NO_START when the level has none.
 static T6StartPoint start_point(T6World *w, int32_t list) {
-    int32_t count = w->stage->start[list].count;
+    int32_t count = points_on_level(w, w->stage->start[list]);
     if (count == 0) {
         w->start_record = 0;
         return NO_START;
     }
-    return w->stage->start[list].points[record_index(w, count)];
+    return point_on_level(w, w->stage->start[list], record_index(w, count));
 }
 
 // Both fighters on one entrance point, facing against its turn (the scene starts and the match end).
@@ -81,7 +94,7 @@ void t6_round_place(T6World *w, T6RoundSetup setup) {
     else place_on_line(w);
     for (int side = 0; side < T6_FIGHTER_COUNT; side++) {
         T6Fighter *f = w->fighters[side];
-        f->position.y = 0.0f;  // put on the ground, no tilt
+        f->position.y = t6_level_floor(w);  // put on the floor of the level, no tilt
         f->root_angle_x = 0;  // no tilt on x
         f->root_angle_z = 0;
     }
@@ -93,8 +106,8 @@ void t6_round_nearest_start(T6World *w) {
     float best = w->stage_depth;  // best distance so far, starts at stage depth
     float mid_z = (first->base_position.z + second->base_position.z) * 0.5f;  // the middle between the two fighters
     float mid_x = (first->base_position.x + second->base_position.x) * 0.5f;
-    for (int32_t record = 0; record < centres.count; record++) {
-        T6Vec3 centre = centres.points[record].position;
+    for (int32_t record = 0; record < points_on_level(w, centres); record++) {
+        T6Vec3 centre = point_on_level(w, centres, record).position;
         float distance = t6_length_xz(mid_x - centre.x, mid_z - centre.z);
         if (best > distance) {
             best = distance;

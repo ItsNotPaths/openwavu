@@ -690,6 +690,8 @@ static bool health_percent_below(Ask ask) { return health_percent(ask) < ask.par
 
 static bool opponent_on_ground(Ask ask) { return !t6_off_ground(ask.opponent); }
 
+static bool wall_break_fired(Ask ask) { return ask.f->wall_break_fired != 0; }
+
 // The param is the character (or model) in the high byte and the costume variant in the low byte.
 enum { PARAM_BYTE_BITS = 8, PARAM_BYTE_MASK = 255 };
 static bool opponent_variant_is(Ask ask) {
@@ -880,6 +882,7 @@ static const Row REQUIREMENTS[T6_REQUIREMENT_COUNT] = {
     [366] = {attack_facing_unless_harmless, .argument = OPP_FACING, .levels = LEVELS_MID},
     [367] = {attack_facing_unless_harmless, .argument = OPP_FACING, .levels = LEVELS_LOW},
     [368] = {attack_facing_unless_harmless, .argument = OPP_FACING, .levels = LEVELS_HIGH_MID},
+    [REQ_WALL_BREAK_FIRED] = {wall_break_fired},
 };
 
 bool t6_requirement(T6World *w, const T6Requirement *req, T6Fighter *f, const T6Fighter *opponent) {
