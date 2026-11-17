@@ -6,8 +6,8 @@ Everything that plays is a **title pack**: one `.tar` with wasm modules and data
 small balance patch, a new set of rules, or a whole new game built on the fighting sim. Packs are
 shared through the launcher's store and played online with rollback netcode.
 
-Tekken 5 Dark Resurrection (PS3) is the first game. openwavu ships no game data: you give it your
-own copy, and it builds the stock pack on your machine.
+Tekken 5 Dark Resurrection (PS3, USA, NPUB30009) is the first game. openwavu ships no game data:
+you give it your own copy, and it builds the stock pack on your machine.
 
 > **Alpha.** It plays, online too, but expect crashes, missing parts, and changes that break packs
 > between versions.
@@ -26,8 +26,9 @@ own copy, and it builds the stock pack on your machine.
 
 ## Play
 
-You need Tekken 5 Dark Resurrection for PS3 (NPUB30009): an RPCS3 install of it, the game folder,
-or the `.pkg` with its `.rap` (your license).
+You need the **USA** PSN release of Tekken 5 Dark Resurrection for PS3, title ID **NPUB30009**
+(version 01.01). Other regions and versions are not supported. Give it an RPCS3 install of it, the
+game folder, or the `.pkg` with its `.rap` (your license).
 
 1. Download `openwavu-windows.zip` or `openwavu-linux.tar.gz` from
    [Releases](https://github.com/ItsNotPaths/openwavu/releases) and unpack it. It is one program.
