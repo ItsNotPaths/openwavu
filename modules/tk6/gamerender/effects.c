@@ -1,11 +1,12 @@
-// Stock TK6 presenter (gamerender.wasm): scene fx entries rebuilt every frame from the view: the hit sparks of the cue
-// ring, the rage burst at both hands and the costume's glow trails. Only the rage start and the glow levels are kept
+// Stock TK6 presenter (gamerender.wasm): scene fx entries rebuilt every frame from the view: the hit sparks and effect
+// properties of the cue ring, the rage burst at both hands and the costume's glow trails. Only the rage start and the glow levels are kept
 // here; a rollback moves them a little.
 // Outside rollback. tk6decomp docs/data.md "Rage and ki charge looks", "Effect elements".
 #include <math.h>
 #include <stdio.h>
 
 #include "gamerender/presenter.h"
+#include "sim/properties.h"
 #include "sqlite3.h"
 
 // The game's shared effect ids (effects/common/<id>.fx).
@@ -15,11 +16,15 @@ enum {
     EFFECT_CRITICAL_22 = 7,     // and 8: 22 damage
     EFFECT_CRITICAL_HEAVY = 9,  // and 10: 23 damage and over
     EFFECT_GUARD = 11,          // and 12
+    EFFECT_SPECIAL_GUARD = 13,
     EFFECT_TOUCH = 15,          // and 16: a hit that makes no reaction
+    EFFECT_SMOKE = 17,
+    EFFECT_DUST = 23,
     EFFECT_RAGE_HANDS = 27,
     SHARED_EFFECTS = 36,
 };
 enum { CRITICAL_DAMAGE = 20, RAGE_BURST_FRAMES = 40 };  // the burst's flames live 10 frames, its haze 18
+enum { COSTUME_EFFECTS_MAX = 32 };
 enum { GLOW_TRAILS_MAX = 32, GLOW_LEVEL_MAX = 100, GLOW_LEVEL_SHOWN = 3, GLOW_RISE = 1, GLOW_FALL = 5 };
 
 // Glow trail modes (tk6decomp data.md "Glow trails"): which fighter state shows them.
@@ -42,6 +47,15 @@ static struct {
     GlowTrail trails[GLOW_TRAILS_MAX];
     int count;
 } glow[T6_FIGHTER_COUNT];
+
+// The effects of the costume's effect items by row (costume_effect).
+static struct {
+    struct {
+        int row;
+        uint32_t effect;  // asset id
+    } effects[COSTUME_EFFECTS_MAX];
+    int count;
+} costume[T6_FIGHTER_COUNT];
 
 static struct {
     uint32_t frame;  // the view frame the starts and levels below were last stepped on
@@ -67,6 +81,21 @@ static void load_glow_trails(sqlite3 *db, int side, const T6Loadout *loadout) {
     sqlite3_finalize(rows);
 }
 
+static void load_costume_effects(sqlite3 *db, int side, const T6Loadout *loadout) {
+    costume[side].count = 0;
+    sqlite3_stmt *rows;
+    if (sqlite3_prepare_v2(db, "SELECT row, effect FROM costume_effect WHERE character = ?1 AND costume = ?2", -1, &rows, NULL) != SQLITE_OK) return;
+    char costume_id[16];
+    snprintf(costume_id, sizeof costume_id, "%u", loadout->costume);
+    sqlite3_bind_text(rows, 1, loadout->character, -1, SQLITE_STATIC);
+    sqlite3_bind_text(rows, 2, costume_id, -1, SQLITE_TRANSIENT);
+    while (sqlite3_step(rows) == SQLITE_ROW && costume[side].count < COSTUME_EFFECTS_MAX) {
+        costume[side].effects[costume[side].count].row = sqlite3_column_int(rows, 0);
+        costume[side].effects[costume[side].count++].effect = t6_asset_of(sqlite3_column_text(rows, 1));
+    }
+    sqlite3_finalize(rows);
+}
+
 void t6_effects_init(sqlite3 *db, const T6View *view) {
     for (int id = 0; id < SHARED_EFFECTS; id++) {
         char path[32];
@@ -78,6 +107,7 @@ void t6_effects_init(sqlite3 *db, const T6View *view) {
         state.rage_since[side] = -1;
         for (int glow_state = 0; glow_state < GLOW_STATES; glow_state++) state.glow_level[side][glow_state] = 1;
         load_glow_trails(db, side, &view->fighters[side].loadout);
+        load_costume_effects(db, side, &view->fighters[side].loadout);
     }
 }
 
@@ -98,21 +128,38 @@ static void add(FxList *list, OwFx entry) {
     if (entry.effect != 0 && list->count < list->max) list->entries[list->count++] = entry;
 }
 
-static void play_pair(FxList *list, int first, const T6CueEntry *entry, T6Vec3 direction, float age) {
+static void play_asset(FxList *list, uint32_t effect, const T6CueEntry *entry, T6Vec3 direction, float age) {
     T6Vec3 at = entry->cue.position;
-    for (int id = first; id <= first + 1; id++) {
-        add(list, (OwFx){
-            .effect = shared[id],
-            .at = {.position = {at.x * MM, at.y * MM, at.z * MM}, .rotation = facing(direction), .scale = {1, 1, 1}},
-            .age = age,
-            .seed = entry->number,
-        });
-    }
+    add(list, (OwFx){
+        .effect = effect,
+        .at = {.position = {at.x * MM, at.y * MM, at.z * MM}, .rotation = facing(direction), .scale = {1, 1, 1}},
+        .age = age,
+        .seed = entry->number,
+    });
 }
 
-// The game's hit sparks (FUN_001db96c): heavy clean hits add a critical burst by damage.
+static void play(FxList *list, int id, const T6CueEntry *entry, T6Vec3 direction, float age) {
+    if (id >= 0 && id < SHARED_EFFECTS) play_asset(list, shared[id], entry, direction, age);
+}
+
+static void play_pair(FxList *list, int first, const T6CueEntry *entry, T6Vec3 direction, float age) {
+    play(list, first, entry, direction, age);
+    play(list, first + 1, entry, direction, age);
+}
+
+// Every effect of a row of who's costume effects (FUN_001b37cc).
+static void play_row(FxList *list, T6Who who, int row, const T6CueEntry *entry, float age) {
+    int side = who == T6_SIDE_1 ? 0 : who == T6_SIDE_2 ? 1 : -1;
+    if (side < 0) return;
+    for (int index = 0; index < costume[side].count; index++)
+        if (costume[side].effects[index].row == row) play_asset(list, costume[side].effects[index].effect, entry, (T6Vec3){}, age);
+}
+
+static T6Who other(T6Who who) { return who == T6_SIDE_1 ? T6_SIDE_2 : who == T6_SIDE_2 ? T6_SIDE_1 : T6_NOBODY; }
+
+// The game's hit sparks (FUN_001db96c): heavy clean hits add a critical burst by damage and the attacker's costume row 0
+// (the row is a byte of the defender, P+0x230, which no move of the roster sets).
 // (hole tk6-special-guard-spark :tags (tk6 effects) :sev polish) the special guard spark (id 13, when the attacker's move has flag 0x40000) and Azazel's own guard effect are not played.
-// (hole tk6-character-hit-effects :tags (tk6 effects) :needs (tk6-costume-effects)) a heavy hit's effect from the attacker's own library (FUN_001b3e34) is not played.
 static void hit_effects(FxList *list, const T6CueEntry *entry, float age) {
     T6Vec3 direction = entry->cue.direction;
     int damage = entry->cue.value;
@@ -120,10 +167,34 @@ static void hit_effects(FxList *list, const T6CueEntry *entry, float age) {
     case T6_SPARK_CLEAN:
         play_pair(list, EFFECT_HIT, entry, direction, age);
         if (damage < CRITICAL_DAMAGE) break;
+        play_row(list, entry->cue.owner, 0, entry, age);
         play_pair(list, damage >= 23 ? EFFECT_CRITICAL_HEAVY : damage == 22 ? EFFECT_CRITICAL_22 : EFFECT_CRITICAL_LIGHT, entry, direction, age);
         break;
     case T6_SPARK_GUARD: play_pair(list, EFFECT_GUARD, entry, direction, age); break;
     case T6_SPARK_TOUCH: play_pair(list, EFFECT_TOUCH, entry, direction, age); break;
+    }
+}
+
+// The effect properties' pass-1 handlers (FUN_001b4ba0 jump table 0x1b4cf8, sim ids): shared effects and rows of the
+// fighter's or the opponent's costume effects at the anchor the sim placed. Direction: none (the game's P+0xac8 is not read).
+// (hole tk6-floor-dust :tags (tk6 effects)) the dust (0x8009) also plays the stage's effect for the floor kind under the fighter (FUN_00178e74, P+0x70c); stage effect libraries are not imported.
+// (hole tk6-ap-effects :tags (tk6 effects) :sev polish) 0x8016, 0x8017 (shared ids 0x150, 0x151: thunder) play for scenario items only (FUN_001b2fa8); 0x8014, 0x8015, 0x8018 (FUN_001b32bc, FUN_001b2cb4) are not traced.
+// (hole tk6-effect-direction :tags (tk6 effects) :sev polish) 0x8032, 0x8033 (an effect direction from angles) and 0x8038 are not played.
+static void property_effects(FxList *list, const T6CueEntry *entry, float age) {
+    T6Vec3 none = {};
+    T6Who self = entry->cue.key.side;
+    int low_byte = entry->cue.value & 0xff;
+    switch (entry->cue.id - T6_PROPERTY_BASE) {
+    case 0x09: play(list, EFFECT_DUST, entry, none, age); break;
+    case 0x19: play_row(list, self, 0, entry, age); break;
+    case 0x1a: play_row(list, other(self), 0, entry, age); break;
+    case 0x1b: play_row(list, other(self), low_byte, entry, age); break;
+    case 0x1d: play_row(list, self, low_byte, entry, age); break;
+    case 0x1e: play_pair(list, EFFECT_HIT, entry, none, age); break;
+    case 0x1f: play_pair(list, EFFECT_TOUCH, entry, none, age); break;
+    case 0x20: play(list, EFFECT_SMOKE, entry, none, age); break;
+    case 0x21: play(list, EFFECT_SPECIAL_GUARD, entry, none, age); break;
+    case 0x2b: case 0x2c: play(list, low_byte, entry, none, age); break;  // over 0x23: FUN_001d4ea8, not traced
     }
 }
 
@@ -194,9 +265,10 @@ uint32_t t6_effects(const T6View *view, const uint32_t fighter_nodes[T6_FIGHTER_
     step_levels(view);
     for (uint32_t index = 0; index < view->cue_count; index++) {
         const T6CueEntry *entry = &view->cues[index];
-        if (entry->cue.kind == T6_CUE_HIT) hit_effects(&list, entry, (float)(view->frame - entry->frame) / 60.0f);
+        float age = (float)(view->frame - entry->frame) / 60.0f;
+        if (entry->cue.kind == T6_CUE_HIT) hit_effects(&list, entry, age);
+        if (entry->cue.kind == T6_CUE_FX) property_effects(&list, entry, age);
     }
-    // (hole tk6-property-effects :tags (tk6 effects)) the effect properties (T6_CUE_FX) play nothing: which shared ids or own-library effects each property spawns is not traced.
     for (int side = 0; side < T6_FIGHTER_COUNT; side++) {
         rage_hands(&list, view, side, fighter_nodes[side]);
         glow_trails(&list, side, fighter_nodes[side]);

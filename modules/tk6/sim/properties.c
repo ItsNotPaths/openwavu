@@ -576,8 +576,7 @@ static const CueRow CUE_ROWS[] = {
     {T6_PROPERTY_BASE + 22, T6_PROPERTY_BASE + 22, T6_PASS_LOGIC, T6_CUE_FX, ON_SELF},
     {T6_PROPERTY_BASE + 23, T6_PROPERTY_BASE + 23, T6_PASS_LOGIC, T6_CUE_FX, ON_TARGET},
     {T6_PROPERTY_BASE + 24, T6_PROPERTY_BASE + 24, T6_PASS_LOGIC, T6_CUE_FX, ON_SELF},
-    {T6_PROPERTY_BASE + 25, T6_PROPERTY_BASE + 25, T6_PASS_EFFECTS, T6_CUE_FX, ON_SELF},       // sparks and effects at an anchor
-    {T6_PROPERTY_BASE + 27, T6_PROPERTY_BASE + 33, T6_PASS_EFFECTS, T6_CUE_FX, ON_SELF},
+    {T6_PROPERTY_BASE + 25, T6_PROPERTY_BASE + 33, T6_PASS_EFFECTS, T6_CUE_FX, ON_SELF},       // sparks and effects at an anchor
     {T6_PROPERTY_BASE + 43, T6_PROPERTY_BASE + 58, T6_PASS_EFFECTS, T6_CUE_FX, ON_SELF},       // and the effect settings before them
     {T6_PROPERTY_BASE + 177, T6_PROPERTY_BASE + 177, T6_PASS_LOGIC, T6_CUE_FX, ON_SELF},
     {T6_PROPERTY_BASE + 221, T6_PROPERTY_BASE + 221, T6_PASS_LOGIC, T6_CUE_SOUND, ON_SELF},
@@ -610,12 +609,14 @@ static const int8_t ANCHOR_SPECIAL[] = {SPECIAL_L_FOOT_LOW, SPECIAL_L_FOOT_HIGH,
     SPECIAL_CHEST_AHEAD, SPECIAL_CHEST_BEHIND};
 enum { ANCHOR_SPECIAL_FIRST = 0x6e };
 
-// Where an effect property plays: a bone of skeleton B or a special point of the fighter, or of its target for the two
-// ids that name the target. The ids with a record in the low byte keep the anchor in the high byte.
+// Where an effect property plays (the pass-1 handlers of FUN_001b4ba0, FUN_001d5664): a bone of skeleton B or a special
+// point of the fighter, or of its target for 0x8021. The ids with a record in the low byte keep the anchor in the high
+// byte. The dust (0x8009) rises at the fighter's feet.
 static T6Vec3 effect_anchor(const T6World *w, const T6Fighter *f, uint16_t id, uint16_t value) {
     uint16_t offset = (uint16_t)(id - T6_PROPERTY_BASE);
-    bool on_target = offset == 0x1d || offset == 0x2c;
-    bool high_byte = on_target || offset == 0x1b || offset == 0x2b || offset == 0x3a;
+    if (offset == 0x09) return f->position;
+    bool on_target = offset == 0x21;
+    bool high_byte = offset == 0x1b || offset == 0x1d || offset == 0x2b || offset == 0x2c || offset == 0x3a;
     uint16_t anchor = high_byte ? (uint16_t)(value >> 8) : value;
     const T6Fighter *on = on_target ? t6_object(w, f->target) : f;
     if (on == nullptr) on = f;
