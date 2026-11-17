@@ -17,7 +17,12 @@ Assets :: struct {
 	models:   map[u32]^Model,               // nil: does not load
 	effects:  map[u32]^fx.Effect,              // nil: does not load; they live in effect_arena
 	effect_arena: virtual.Arena,
-	textures: map[string]^sdl.GPUTexture,   // by pack path, shared by the models; nil: does not load
+	textures: map[string]Asset_Texture,     // by pack path, shared by the models
+}
+
+Asset_Texture :: struct {
+	texture: ^sdl.GPUTexture,  // nil: does not load
+	cube:    bool,
 }
 
 // The maps grow with the allocator they are made with here, also from import callbacks.
@@ -28,15 +33,15 @@ assets_create :: proc(files: titlepack.Pack_Files) -> Assets {
 		ids = make(map[string]u32),
 		models = make(map[u32]^Model),
 		effects = make(map[u32]^fx.Effect),
-		textures = make(map[string]^sdl.GPUTexture),
+		textures = make(map[string]Asset_Texture),
 	}
 }
 
 // g: the GPU the models and textures were loaded on; nil when none were.
 assets_destroy :: proc(assets: ^Assets, gpu: ^Gpu) {
 	for _, model in assets.models do if model != nil do model_destroy(gpu, model)
-	for path, texture in assets.textures {
-		if texture != nil do sdl.ReleaseGPUTexture(gpu.device, texture)
+	for path, loaded in assets.textures {
+		if loaded.texture != nil do sdl.ReleaseGPUTexture(gpu.device, loaded.texture)
 		delete(path)
 	}
 	for path in assets.paths do delete(path)
@@ -93,37 +98,40 @@ effect_read :: proc(arena: ^virtual.Arena, data: []byte) -> ^fx.Effect {
 	return new_clone(effect, allocator)
 }
 
-// A DDS, PNG or JPEG file as a texture, loaded once per path; nil when it does not load.
+// A DDS, PNG or JPEG file as a texture, loaded once per path; nil when it does not load or is not a cube map when cube
+// asks for one (a DDS cube map), or the other way round.
 @(private = "package")
-asset_texture :: proc(gpu: ^Gpu, upload: Upload, assets: ^Assets, path: string) -> ^sdl.GPUTexture {
-	if texture, tried := assets.textures[path]; tried do return texture
-	texture: ^sdl.GPUTexture
-	if data, found := titlepack.read_file(assets.files, path); found {
-		if strings.has_suffix(path, ".dds") {
-			texture = dds_texture(gpu, upload, data)
-		} else {
-			texture = image_texture(gpu, upload, data)
+asset_texture :: proc(gpu: ^Gpu, upload: Upload, assets: ^Assets, path: string, cube := false) -> ^sdl.GPUTexture {
+	loaded, tried := assets.textures[path]
+	if !tried {
+		if data, found := titlepack.read_file(assets.files, path); found {
+			if strings.has_suffix(path, ".dds") {
+				loaded = dds_texture(gpu, upload, data)
+			} else {
+				loaded.texture = image_texture(gpu, upload, data)
+			}
 		}
+		assets.textures[strings.clone(path, assets.textures.allocator)] = loaded
 	}
-	assets.textures[strings.clone(path, assets.textures.allocator)] = texture
-	return texture
+	return loaded.cube == cube ? loaded.texture : nil
 }
 
 @(private = "file", rodata)
 DDS_FORMATS := [dds.Format]sdl.GPUTextureFormat{.BC1 = .BC1_RGBA_UNORM, .BC2 = .BC2_RGBA_UNORM, .BC3 = .BC3_RGBA_UNORM, .RGBA8 = COLOR_FORMAT}
 
 @(private = "file")
-dds_texture :: proc(gpu: ^Gpu, upload: Upload, data: []byte) -> ^sdl.GPUTexture {
+dds_texture :: proc(gpu: ^Gpu, upload: Upload, data: []byte) -> (loaded: Asset_Texture) {
 	image, ok := dds.read(data)
 	format := DDS_FORMATS[image.format]
-	if !ok || !sdl.GPUTextureSupportsFormat(gpu.device, format, .D2, {.SAMPLER}) do return nil
+	loaded.cube = image.faces == dds.CUBE_FACES
+	if !ok || !sdl.GPUTextureSupportsFormat(gpu.device, format, loaded.cube ? .CUBE : .D2, {.SAMPLER}) do return
 	pixels := image.data
 	if image.bgra {
 		pixels = make([]byte, len(image.data), context.temp_allocator)
 		for index := 0; index < len(pixels); index += 4 do pixels[index], pixels[index + 1], pixels[index + 2], pixels[index + 3] = image.data[index + 2], image.data[index + 1], image.data[index], image.data[index + 3]
 	}
-	texture, _ := texture_upload(gpu, upload, format, pixels, u32(image.width), u32(image.height))
-	return texture
+	loaded.texture, _ = texture_upload(gpu, upload, format, pixels, u32(image.width), u32(image.height), u32(image.faces))
+	return
 }
 
 @(private = "file")

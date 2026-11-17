@@ -167,6 +167,23 @@ Texture_Animation :: struct {
 	start:         int,  // the cell at time 0
 }
 
+// A water surface, its material's extras water: the ripples (normal maps, x in alpha, y in green) are the average of
+// one still on TEXCOORD_0 and one on TEXCOORD_1 moved by the node's texture animation, in the space of TANGENT. Over
+// the lit base color: a reflection masked by shine_mask (green) and a highlight of the first light, both stronger at
+// grazing angles. The reflection is the cube, rgb / alpha (alpha divides: brighter than 1); -1: a flat sky colour.
+Water :: struct {
+	ripples, moving_ripples, shine_mask, cube: int,  // textures
+	highlight_color: [3]f32,
+	highlight_power: f32,
+}
+
+// A see-through wet floor, its material's extras wet_floor: the base color (unlit) plus the cube's reflection (rgb /
+// alpha) masked by reflection_mask (green), stronger at grazing angles; its alpha grows at grazing angles and with the
+// reflection's red, and fades out where the base alpha is low.
+Wet_Floor :: struct {
+	cube, reflection_mask: int,  // textures
+}
+
 Texture_Info :: struct {index: int}
 // source: a PNG or JPEG image; a DDS one comes through MSFT_texture_dds.
 Texture :: struct {

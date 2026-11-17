@@ -45,6 +45,9 @@ Primitive :: struct {
 	double_sided: bool,        // false: back faces culled
 	reflection: Reflection,    // extras reflection = {texture, orientation, masked}
 	still_base: bool,          // extras still_base: the node's texture animation leaves the base color still
+	water: Water,              // extras water
+	wet_floor: Wet_Floor,      // extras wet_floor
+	illumination: ^sdl.GPUTexture,  // extras illumination: a baked light map on the second UV set; nil: none
 }
 
 Model_Skin :: struct {
@@ -161,16 +164,17 @@ node_indices :: proc(file: ^cgltf.data, nodes: []^cgltf.node) -> []int {
 	return indices
 }
 
-// The primitive's first attribute of the type; nil when it has none.
+// The primitive's attribute of the type and set index; nil when it has none.
 @(private = "file")
-attribute :: proc(primitive: ^cgltf.primitive, type: cgltf.attribute_type) -> ^cgltf.accessor {
-	for entry in primitive.attributes do if entry.type == type && entry.index == 0 do return entry.data
+attribute :: proc(primitive: ^cgltf.primitive, type: cgltf.attribute_type, index: i32 = 0) -> ^cgltf.accessor {
+	for entry in primitive.attributes do if entry.type == type && entry.index == index do return entry.data
 	return nil
 }
 
-// A glTF texture's image, the MSFT_texture_dds one when it names one, loaded once per pack path; nil when it does not load.
+// A glTF texture's image, the MSFT_texture_dds one when it names one, loaded once per pack path; nil when it does not
+// load, or is not of the kind cube asks for.
 @(private = "file")
-texture_of :: proc(gpu: ^Gpu, upload: Upload, assets: ^Assets, file: ^cgltf.data, texture: ^cgltf.texture, glb_path: string) -> ^sdl.GPUTexture {
+texture_of :: proc(gpu: ^Gpu, upload: Upload, assets: ^Assets, file: ^cgltf.data, texture: ^cgltf.texture, glb_path: string, cube := false) -> ^sdl.GPUTexture {
 	if texture == nil do return nil
 	image := texture.image_
 	for extension in texture.extensions[:texture.extensions_count] {
@@ -185,7 +189,7 @@ texture_of :: proc(gpu: ^Gpu, upload: Upload, assets: ^Assets, file: ^cgltf.data
 	if image == nil || image.uri == nil do return nil
 	path, inside := gltf.uri_path(glb_path, string(image.uri), context.temp_allocator)
 	if !inside do return nil
-	return asset_texture(gpu, upload, assets, path)
+	return asset_texture(gpu, upload, assets, path, cube)
 }
 
 // What a material's extras add: a reflection, a still base color.
@@ -197,6 +201,9 @@ Material_Extras :: struct {
 		masked:      bool,
 	}),
 	still_base: bool,
+	water: Maybe(gltf.Water),
+	wet_floor: Maybe(gltf.Wet_Floor),
+	illumination: Maybe(int),  // a texture: a baked light map on TEXCOORD_1, multiplying the base color in place of the scene lights
 }
 
 @(private = "file")
@@ -242,15 +249,16 @@ primitive_upload :: proc(gpu: ^Gpu, upload: Upload, assets: ^Assets, file: ^cglt
 	if position == nil do return
 	normal, uv, color := attribute(source, .normal), attribute(source, .texcoord), attribute(source, .color)
 	joints, weights := attribute(source, .joints), attribute(source, .weights)
+	second_uv, tangent := attribute(source, .texcoord, 1), attribute(source, .tangent)
 	if (joints == nil) != (weights == nil) do return
-	for accessor in ([]^cgltf.accessor{normal, uv, color, joints, weights}) do if accessor != nil && accessor.count != position.count do return
+	for accessor in ([]^cgltf.accessor{normal, uv, color, joints, weights, second_uv, tangent}) do if accessor != nil && accessor.count != position.count do return
 	vertices := make([]Vertex, position.count)
 	out.joints = 1
 	for &vertex, index in vertices {
 		element := uint(index)
-		vertex.weights, vertex.color = {1, 0, 0, 0}, 1
+		vertex.weights, vertex.color, vertex.tangent = {1, 0, 0, 0}, 1, {1, 0, 0, 1}
 		joint_indices: [4]c.uint
-		read_all := read(position, element, vertex.position[:]) && read(normal, element, vertex.normal[:]) && read(uv, element, vertex.uv[:]) && read(color, element, vertex.color[:]) && read(weights, element, vertex.weights[:])
+		read_all := read(position, element, vertex.position[:]) && read(normal, element, vertex.normal[:]) && read(uv, element, vertex.uv[:]) && read(color, element, vertex.color[:]) && read(weights, element, vertex.weights[:]) && read(second_uv, element, vertex.second_uv[:]) && read(tangent, element, vertex.tangent[:])
 		if joints != nil do read_all = read_all && bool(cgltf.accessor_read_uint(joints, element, &joint_indices[0], len(joint_indices)))
 		if !read_all do return
 		for joint, slot in joint_indices {
@@ -269,6 +277,23 @@ primitive_upload :: proc(gpu: ^Gpu, upload: Upload, assets: ^Assets, file: ^cglt
 			out.reflection = {texture_of(gpu, upload, assets, file, &file.textures[reflection.texture], path), reflection.orientation, reflection.masked}
 		}
 		out.still_base = extras.still_base
+		texture :: proc(gpu: ^Gpu, upload: Upload, assets: ^Assets, file: ^cgltf.data, index: int, path: string, cube := false) -> ^sdl.GPUTexture {
+			return index >= 0 && index < len(file.textures) ? texture_of(gpu, upload, assets, file, &file.textures[index], path, cube) : nil
+		}
+		if water, has := extras.water.?; has {
+			out.water = {
+				ripples = texture(gpu, upload, assets, file, water.ripples, path),
+				moving_ripples = texture(gpu, upload, assets, file, water.moving_ripples, path),
+				shine_mask = texture(gpu, upload, assets, file, water.shine_mask, path),
+				cube = texture(gpu, upload, assets, file, water.cube, path, cube = true),
+				highlight_color = water.highlight_color,
+				highlight_power = water.highlight_power,
+			}
+		}
+		if map_index, has := extras.illumination.?; has do out.illumination = texture(gpu, upload, assets, file, map_index, path)
+		if floor, has := extras.wet_floor.?; has {
+			out.wet_floor = {cube = texture(gpu, upload, assets, file, floor.cube, path, cube = true), reflection_mask = texture(gpu, upload, assets, file, floor.reflection_mask, path)}
+		}
 		out.unlit = bool(material.unlit)
 		out.double_sided = bool(material.double_sided)
 		keep: gltf.Keep_Below

@@ -88,7 +88,8 @@ subtree_draws :: proc(draws: ^[dynamic]Draw, model: ^Model, world: []matrix[4, 4
 			draw.mesh, draw.joints, draw.texture = primitive.mesh, joints, primitive.texture
 			draw.cutoff, draw.keep_below, draw.blend, draw.blend_state, draw.unlit, draw.reflection = primitive.cutoff, primitive.keep_below, primitive.blend, primitive.blend_state, primitive.unlit, primitive.reflection
 			draw.double_sided, draw.sort_bias = primitive.double_sided, model_node.sort_bias
-			if !primitive.still_base do draw.texture_scale, draw.texture_offset = scale, offset
+			draw.texture_scale, draw.texture_offset, draw.still_base, draw.water, draw.wet_floor = scale, offset, primitive.still_base, primitive.water, primitive.wet_floor
+			draw.illumination = primitive.illumination
 			append(draws, draw)
 		}
 	}

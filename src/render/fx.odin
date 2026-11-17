@@ -118,7 +118,7 @@ particle_draw :: proc(out: ^Fx_Quads, element: ^fx.Element, particle: int, parti
 	color := element.color * curve(element.color_curve, life_part)
 	frame := flipbook_frame(element, particle_age, life_part)
 	if element.random_frame do frame = (frame + int(random_next(random) * f32(len(element.frames)))) % len(element.frames)
-	texture := anchors.assets.textures[element.frames[frame]] or_else nil
+	texture := anchors.assets.textures[element.frames[frame]].texture
 	motion := element.motion
 	roll := motion.spin + motion.spin_jitter * random_signed(random) + (motion.spin_rate + motion.spin_rate_jitter * random_signed(random)) * particle_age
 	quad_color := [4]f32{color.r, color.g, color.b, opacity}
@@ -191,7 +191,7 @@ ribbon_quads :: proc(out: ^Fx_Quads, element: ^fx.Element, anchors: ^Anchors) {
 		value = speed < element.min_speed || element.max_speed > 0 && speed > element.max_speed ? 0 : 1
 	}
 	texture: ^sdl.GPUTexture
-	if len(element.frames) > 0 do texture = anchors.assets.textures[element.frames[0]] or_else nil
+	if len(element.frames) > 0 do texture = anchors.assets.textures[element.frames[0]].texture
 	camera := anchors.scene.camera
 	strength := element.opacity * (1 - anchors.entry.fade)
 	previous_left, previous_right: [3]f32

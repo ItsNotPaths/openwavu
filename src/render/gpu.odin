@@ -7,6 +7,7 @@ import "core:math"
 import "core:math/linalg"
 import "core:slice"
 import sdl "vendor:sdl3"
+import "../dds"
 
 COLOR_FORMAT :: sdl.GPUTextureFormat.R8G8B8A8_UNORM
 DISTORTION_FORMAT :: sdl.GPUTextureFormat.R16G16_FLOAT
@@ -17,7 +18,9 @@ ADDED_UP :: sdl.GPUColorTargetBlendState{
 }
 DEPTH_FORMAT :: sdl.GPUTextureFormat.D32_FLOAT
 LIGHTS :: 4  // scene.frag
+SCENE_SAMPLERS :: 7  // scene.frag: base color, reflection, ripples, moving ripples, reflection mask, cube, illumination
 NEAR :: 0.05
+BLEND_DEPTH_BIAS :: 4.0  // depth steps (constant and per slope) blended draws are pulled toward the camera
 FAR :: 1000.0  // metres
 
 Vertex :: struct {
@@ -27,6 +30,8 @@ Vertex :: struct {
 	joints:   [4]u16,  // into the draw's joints
 	weights:  [4]f32,
 	color:    [4]f32,  // 1 = the texture as is
+	second_uv: [2]f32,  // water's moving ripples
+	tangent:  [4]f32,   // glTF TANGENT: xyz, w the bitangent's side
 }
 
 Mesh :: struct {
@@ -52,7 +57,23 @@ Draw :: struct {
 	unlit:   bool,  // base color only, no scene lights
 	double_sided: bool,  // false: back faces culled
 	reflection: Reflection,
-	texture_scale, texture_offset: [2]f32,  // the base color texture read at uv * scale + offset; scale 0 is 1
+	texture_scale, texture_offset: [2]f32,  // the node's moving texture: read at uv * scale + offset; scale 0 is 1
+	still_base: bool,  // the moving texture is not the base color
+	water: Water,
+	wet_floor: Wet_Floor,
+	illumination: ^sdl.GPUTexture,  // a baked light map on the second UV set, in place of the scene lights; nil: none
+}
+
+// A water surface's own textures and highlight (gltf.Water); ripples nil: not water, cube nil: a flat sky.
+Water :: struct {
+	ripples, moving_ripples, shine_mask, cube: ^sdl.GPUTexture,
+	highlight_color: [3]f32,
+	highlight_power: f32,
+}
+
+// A see-through wet floor's reflection (gltf.Wet_Floor); cube nil: not a wet floor.
+Wet_Floor :: struct {
+	cube, reflection_mask: ^sdl.GPUTexture,
 }
 
 // How a blended draw meets what is behind: source x its colour, operation, destination x what is behind. The
@@ -88,7 +109,8 @@ Frame :: struct {
 Draw_Block :: struct {
 	reflection_orientation: [16]f32,
 	joint_base: u32,
-	_: [3]u32,
+	still_base: f32,
+	_: [2]u32,
 	texture_place: [4]f32,  // xy scale, zw offset
 }
 
@@ -102,6 +124,13 @@ Material :: struct {
 	blend:   f32,
 	reflection: f32,
 	keep_below: f32,
+	water:      f32,
+	highlight_power: f32,
+	highlight_color: [4]f32,
+	wet_floor:  f32,
+	cube:       f32,  // 1: the cube sampler holds the draw's reflection
+	illumination: f32,
+	_: f32,
 }
 
 Gpu :: struct {
@@ -110,6 +139,7 @@ Gpu :: struct {
 	vertex_shader, fragment_shader: ^sdl.GPUShader,  // kept for the pipelines
 	sampler:       ^sdl.GPUSampler,
 	white:         ^sdl.GPUTexture,
+	white_cube:    ^sdl.GPUTexture,  // bound where a draw has no cube map
 	color, depth:  ^sdl.GPUTexture,  // the targets, made at size
 	distortion:    ^sdl.GPUTexture,  // screen offsets the distorting effects draw, made at size
 	color_copy:    ^sdl.GPUTexture,  // the scene before the warp, made at size
@@ -130,9 +160,9 @@ gpu_create :: proc(device: ^sdl.GPUDevice) -> (gpu: Gpu, ok: bool) {
 	gpu.pipelines = make(map[Pipeline_Key]^sdl.GPUGraphicsPipeline)
 	defer if !ok do gpu_destroy(&gpu)
 	gpu.vertex_shader = shader(device, #load("../../build/shaders/scene.vert.spv"), .VERTEX, storage_buffers = 1, uniform_buffers = 2) or_return
-	gpu.fragment_shader = shader(device, #load("../../build/shaders/scene.frag.spv"), .FRAGMENT, samplers = 2, uniform_buffers = 2) or_return
+	gpu.fragment_shader = shader(device, #load("../../build/shaders/scene.frag.spv"), .FRAGMENT, samplers = SCENE_SAMPLERS, uniform_buffers = 2) or_return
 	if scene_pipeline(&gpu, {}) == nil do return
-	gpu.distort_shader = shader(device, #load("../../build/shaders/distort.frag.spv"), .FRAGMENT, samplers = 2, uniform_buffers = 2) or_return
+	gpu.distort_shader = shader(device, #load("../../build/shaders/distort.frag.spv"), .FRAGMENT, samplers = SCENE_SAMPLERS, uniform_buffers = 2) or_return
 	gpu.fx_pipeline, gpu.fx_add_pipeline, gpu.distort_quad_pipeline = fx_pipelines(device) or_return
 	gpu.warp_pipeline = warp_pipeline(device) or_return
 	gpu.sampler = sdl.CreateGPUSampler(device, {min_filter = .LINEAR, mag_filter = .LINEAR, mipmap_mode = .LINEAR, address_mode_u = .REPEAT, address_mode_v = .REPEAT, address_mode_w = .REPEAT})
@@ -140,8 +170,12 @@ gpu_create :: proc(device: ^sdl.GPUDevice) -> (gpu: Gpu, ok: bool) {
 	white := [4]u8{255, 255, 255, 255}
 	upload := upload_begin(&gpu) or_return
 	white_ok: bool
+	white_faces: [dds.CUBE_FACES][4]u8
+	for &face in white_faces do face = 255
+	white_cube_ok: bool
 	gpu.white, white_ok = texture_upload(&gpu, upload, COLOR_FORMAT, white[:], 1, 1)
-	if !upload_end(upload) || !white_ok do return gpu, false
+	gpu.white_cube, white_cube_ok = texture_upload(&gpu, upload, COLOR_FORMAT, slice.to_bytes(white_faces[:]), 1, 1, dds.CUBE_FACES)
+	if !upload_end(upload) || !white_ok || !white_cube_ok do return gpu, false
 	return gpu, true
 }
 
@@ -157,6 +191,8 @@ scene_pipeline :: proc(gpu: ^Gpu, key: Pipeline_Key) -> ^sdl.GPUGraphicsPipeline
 		{3, 0, .USHORT4, u32(offset_of(Vertex, joints))},
 		{4, 0, .FLOAT4, u32(offset_of(Vertex, weights))},
 		{5, 0, .FLOAT4, u32(offset_of(Vertex, color))},
+		{6, 0, .FLOAT2, u32(offset_of(Vertex, second_uv))},
+		{7, 0, .FLOAT4, u32(offset_of(Vertex, tangent))},
 	}
 	targets := []sdl.GPUColorTargetDescription{{format = COLOR_FORMAT}}
 	if key.distort do targets[0] = {format = DISTORTION_FORMAT, blend_state = ADDED_UP}
@@ -172,7 +208,11 @@ scene_pipeline :: proc(gpu: ^Gpu, key: Pipeline_Key) -> ^sdl.GPUGraphicsPipeline
 		fragment_shader = key.distort ? gpu.distort_shader : gpu.fragment_shader,
 		vertex_input_state = {raw_data(buffers), u32(len(buffers)), raw_data(attributes), u32(len(attributes))},
 		primitive_type = .TRIANGLELIST,
-		rasterizer_state = {fill_mode = .FILL, cull_mode = key.double_sided ? .NONE : .BACK, front_face = .COUNTER_CLOCKWISE},
+		rasterizer_state = {
+			fill_mode = .FILL, cull_mode = key.double_sided ? .NONE : .BACK, front_face = .COUNTER_CLOCKWISE,
+			// A blended surface lying on an opaque one (a water film on its bed, a decal) wins the depth ties.
+			enable_depth_bias = key.blend, depth_bias_constant_factor = -BLEND_DEPTH_BIAS, depth_bias_slope_factor = -BLEND_DEPTH_BIAS,
+		},
 		depth_stencil_state = {compare_op = .LESS, enable_depth_test = true, enable_depth_write = !key.blend},
 		target_info = {color_target_descriptions = raw_data(targets), num_color_targets = 1, depth_stencil_format = DEPTH_FORMAT, has_depth_stencil_target = true},
 	}
@@ -196,6 +236,7 @@ gpu_destroy :: proc(gpu: ^Gpu) {
 	if gpu.joints != nil do sdl.ReleaseGPUBuffer(gpu.device, gpu.joints)
 	if gpu.joint_upload != nil do sdl.ReleaseGPUTransferBuffer(gpu.device, gpu.joint_upload)
 	if gpu.white != nil do sdl.ReleaseGPUTexture(gpu.device, gpu.white)
+	if gpu.white_cube != nil do sdl.ReleaseGPUTexture(gpu.device, gpu.white_cube)
 	if gpu.sampler != nil do sdl.ReleaseGPUSampler(gpu.device, gpu.sampler)
 	for _, pipeline in gpu.pipelines do sdl.ReleaseGPUGraphicsPipeline(gpu.device, pipeline)
 	delete(gpu.pipelines)
@@ -245,16 +286,21 @@ mesh_destroy :: proc(gpu: ^Gpu, mesh: Mesh) {
 	sdl.ReleaseGPUBuffer(gpu.device, mesh.indices)
 }
 
-// One mip, rows top first, for a mesh's base color: RGBA8 pixels or BC blocks as stored.
-texture_upload :: proc(gpu: ^Gpu, upload: Upload, format: sdl.GPUTextureFormat, data: []u8, width, height: u32) -> (texture: ^sdl.GPUTexture, ok: bool) {
-	texture = sdl.CreateGPUTexture(gpu.device, {type = .D2, format = format, usage = {.SAMPLER}, width = width, height = height, layer_count_or_depth = 1, num_levels = 1})
+// One mip, rows top first, for a mesh's base color: RGBA8 pixels or BC blocks as stored; a cube map's six faces one
+// after another.
+texture_upload :: proc(gpu: ^Gpu, upload: Upload, format: sdl.GPUTextureFormat, data: []u8, width, height: u32, faces: u32 = 1) -> (texture: ^sdl.GPUTexture, ok: bool) {
+	type: sdl.GPUTextureType = faces == dds.CUBE_FACES ? .CUBE : .D2
+	texture = sdl.CreateGPUTexture(gpu.device, {type = type, format = format, usage = {.SAMPLER}, width = width, height = height, layer_count_or_depth = faces, num_levels = 1})
 	if texture == nil do return nil, false
 	staging, staged_ok := staged(gpu, raw_data(data), len(data))
 	if !staged_ok {
 		sdl.ReleaseGPUTexture(gpu.device, texture)
 		return nil, false
 	}
-	sdl.UploadToGPUTexture(upload.pass, {transfer_buffer = staging}, {texture = texture, w = width, h = height, d = 1}, false)
+	face_size := u32(len(data)) / faces
+	for face in 0 ..< faces {
+		sdl.UploadToGPUTexture(upload.pass, {transfer_buffer = staging, offset = face * face_size}, {texture = texture, layer = face, w = width, h = height, d = 1}, false)
+	}
 	sdl.ReleaseGPUTransferBuffer(gpu.device, staging)  // freed once the upload has run
 	return texture, true
 }
@@ -450,12 +496,23 @@ upload_fx :: proc(gpu: ^Gpu, command: ^sdl.GPUCommandBuffer, vertices: []Fx_Vert
 @(private = "file")
 draw_one :: proc(command: ^sdl.GPUCommandBuffer, pass: ^sdl.GPURenderPass, gpu: ^Gpu, draw: Draw, joint_base: u32) {
 	scale := draw.texture_scale == 0 ? 1 : draw.texture_scale
-	block := Draw_Block{reflection_orientation = draw.reflection.orientation, joint_base = joint_base, texture_place = {scale.x, scale.y, draw.texture_offset.x, draw.texture_offset.y}}
+	block := Draw_Block{reflection_orientation = draw.reflection.orientation, joint_base = joint_base, still_base = draw.still_base ? 1 : 0, texture_place = {scale.x, scale.y, draw.texture_offset.x, draw.texture_offset.y}}
 	reflection: f32 = draw.reflection.texture == nil ? 0 : draw.reflection.masked ? 2 : 1
-	material := Material{tint = draw.tint, cutoff = draw.cutoff, scenery = draw.scenery ? 1 : 0, unlit = draw.unlit ? 1 : 0, blend = draw.blend ? 1 : 0, reflection = reflection, keep_below = draw.keep_below}
+	water, wet_floor := draw.water, draw.wet_floor
+	cube := wet_floor.cube != nil ? wet_floor.cube : water.cube
+	mask := wet_floor.cube != nil ? wet_floor.reflection_mask : water.shine_mask
+	material := Material{
+		tint = draw.tint, cutoff = draw.cutoff, scenery = draw.scenery ? 1 : 0, unlit = draw.unlit ? 1 : 0, blend = draw.blend ? 1 : 0, reflection = reflection, keep_below = draw.keep_below,
+		water = water.ripples != nil ? 1 : 0, highlight_power = water.highlight_power, highlight_color = {water.highlight_color.r, water.highlight_color.g, water.highlight_color.b, 0},
+		wet_floor = wet_floor.cube != nil ? 1 : 0, cube = cube != nil ? 1 : 0, illumination = draw.illumination != nil ? 1 : 0,
+	}
 	sdl.PushGPUVertexUniformData(command, 1, &block, size_of(block))
 	sdl.PushGPUFragmentUniformData(command, 1, &material, size_of(material))
-	bindings := [2]sdl.GPUTextureSamplerBinding{{draw.texture != nil ? draw.texture : gpu.white, gpu.sampler}, {draw.reflection.texture != nil ? draw.reflection.texture : gpu.white, gpu.sampler}}
+	or_white :: proc(gpu: ^Gpu, texture: ^sdl.GPUTexture) -> sdl.GPUTextureSamplerBinding {return {texture != nil ? texture : gpu.white, gpu.sampler}}
+	bindings := [SCENE_SAMPLERS]sdl.GPUTextureSamplerBinding{
+		or_white(gpu, draw.texture), or_white(gpu, draw.reflection.texture), or_white(gpu, water.ripples), or_white(gpu, water.moving_ripples), or_white(gpu, mask),
+		{cube != nil ? cube : gpu.white_cube, gpu.sampler}, or_white(gpu, draw.illumination),
+	}
 	sdl.BindGPUFragmentSamplers(pass, 0, &bindings[0], len(bindings))
 	vertices := sdl.GPUBufferBinding{draw.mesh.vertices, 0}
 	sdl.BindGPUVertexBuffers(pass, 0, &vertices, 1)
