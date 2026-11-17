@@ -110,13 +110,15 @@ static void hit_effects(FxList *list, const T5CueEntry *entry, float age) {
     }
 }
 
-// (hole reaction-effect-owner :tags (tk5mod effects)) 0x8019/0x801c on a reaction move (jin/He_PopAte2n) play the reacting fighter's row 0, so Kazuya's crumple or launch envelops Jin in Jin's red; by effects.md the game does too (P slot), but it looks wrong: check whether the game's slot is the attacker's, or whether those reactions run in the attacker's set. tekken 6 as well modules/tk6/gamerender/effects.c:property_effects
+// 0x801c plays the target's row (0x4330c reads the slot of P+0x64): the crumples Kazuya's ws2 puts his opponent in run his
+// own move set's reactions (dm_MAJIN_51*) and wrap the opponent in Kazuya's sparks.
 static void property_effects(FxList *list, const T5CueEntry *entry, float age) {
     T5Vec3 none = {};
     T5Who self = entry->cue.key.side;
     int row = entry->cue.value & 0xff;
     switch (entry->cue.id - T5_PROPERTY_BASE) {
-    case 0x19: case 0x1a: case 0x1c: play_row(list, self, 0, entry, none, age); break;
+    case 0x19: case 0x1a: play_row(list, self, 0, entry, none, age); break;
+    case 0x1c: play_row(list, other(self), 0, entry, none, age); break;
     case 0x1b: play_row(list, self, row, entry, none, age); break;
     case 0x1d: play_row(list, other(self), row, entry, none, age); break;
     case 0x16: case 0x17: play(list, 0x1b, entry, none, age); break;
