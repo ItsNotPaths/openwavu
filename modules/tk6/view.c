@@ -88,5 +88,7 @@ void t6_view_poses(T6View *view, const T6World *w) {
         out->position = f->position;
         out->throw_role = f->throw.chain.role;
         out->camera = view_camera(f);
+        out->in_rage = f->in_rage;
+        out->counter_charged = f->force_counter_hit != 0;
     }
 }

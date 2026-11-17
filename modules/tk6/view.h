@@ -10,7 +10,7 @@
 #include "sim/throw.h"
 #include "sim/world.h"
 
-enum { T6_VIEW_VERSION = 10 };
+enum { T6_VIEW_VERSION = 11 };
 
 typedef struct {  // the fighter fields the presenter's hand poses read
     T6PoseProp right_pose, left_pose;  // the hand channel properties
@@ -57,6 +57,8 @@ typedef struct {
     T6Loadout loadout;
     char moveset[T6_NAME_BYTES]; // the db character whose moves run this round (Mokujin takes another's)
     int32_t health, max_health;  // 16.16 fixed point
+    bool in_rage;                // low health: rage glow and hand flames
+    bool counter_charged;        // the next hit is a forced counter hit (ki charge): ki charge glow
     int16_t wins;                // rounds won
     T6Rig rig;                   // mm; root translation = base position; B worlds are the slots a model's bones follow
     int8_t parent_a[T6_BONES_A]; // the skeleton's A parents, to rebuild posed bones

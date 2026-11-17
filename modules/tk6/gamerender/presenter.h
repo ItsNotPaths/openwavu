@@ -54,7 +54,7 @@ OwCamera t6_camera(const T6View *view, float seconds);
 // The shared effect files and each fighter's own, with its hit table, by asset id.
 void t6_effects_init(sqlite3 *db, const T6View *view);
 // The effects of the view's cues, at most max; returns how many.
-uint32_t t6_effects(const T6View *view, OwFx *entries, uint32_t max);
+uint32_t t6_effects(const T6View *view, const uint32_t fighter_nodes[T6_FIGHTER_COUNT], OwFx *entries, uint32_t max);
 // The sounds of the fighters, the stage and the announcer, the stage's track, and the sound channels.
 void t6_sound_init(sqlite3 *db, const T6View *view);
 // The new sound, voice, announcer and music cues of the view; keeps the music fed.

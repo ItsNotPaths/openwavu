@@ -206,8 +206,10 @@ void t6_scene_send(const T6View *view, float seconds) {
         midpoint_z += root->m[3][2] * MM / T6_FIGHTER_COUNT;
     }
     uint32_t count = t6_stage_nodes(view, scene->camera, midpoint_x, midpoint_z, block.nodes, STAGE_NODES_MAX);
+    uint32_t fighter_nodes[T6_FIGHTER_COUNT] = {};  // a part node of each fighter, index + 1: effects follow its joints
     for (int side = 0; side < T6_FIGHTER_COUNT; side++) {
         pose_fighter(block.bones[side], &visual.fighter[side]);
+        if (part_count[side] > 0) fighter_nodes[side] = count + 1;
         uint32_t fighter_bones = (uint32_t)(offsetof(typeof(block), bones) + side * sizeof block.bones[side]);
         for (int at = 0; at < part_count[side]; at++) {
             OwNode *node = &block.nodes[count++];
@@ -236,7 +238,7 @@ void t6_scene_send(const T6View *view, float seconds) {
     scene->light_offset = offsetof(typeof(block), light);
     scene->node_count = count;
     scene->node_offset = offsetof(typeof(block), nodes);
-    scene->fx_count = t6_effects(view, block.fx, FX_MAX);
+    scene->fx_count = t6_effects(view, fighter_nodes, block.fx, FX_MAX);
     scene->fx_offset = offsetof(typeof(block), fx);
     ow_scene_submit(scene, sizeof block);
 }
