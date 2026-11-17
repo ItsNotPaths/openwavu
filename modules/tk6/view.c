@@ -72,6 +72,7 @@ static void view_cues(T6View *view, const T6World *w) {
 
 void t6_view_poses(T6View *view, const T6World *w) {
     view->frame = w->frame;
+    view->floor_level = w->floor_level;
     view_cues(view, w);
     for (int side = 0; side < T6_FIGHTER_COUNT; side++) {
         const T6Fighter *f = w->fighters[side];

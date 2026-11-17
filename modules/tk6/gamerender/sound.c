@@ -27,6 +27,12 @@ enum { SHARED = -1 };  // the owner of the shared and the stage's sounds
 enum { BODY_FALL_SOUND = 27 };
 enum { WINS_DELAY = 64 };  // frames from the winner's name to "wins" [guess: TK5's average]
 
+// 0x2ecce0: the stages whose floor answers a fall, by the game's floor kind (= stage number); others stay quiet.
+static const struct {
+    const char *stage;
+    int sound, lowest_level;  // stage 03 splashes only below the break, in the water
+} IMPACTS[] = {{"stage_00", 1845, 0}, {"stage_03", 1846, 1}, {"stage_07", 1847, 0}};
+
 static const char *const LINE_NAME[] = {
     [T6_LINE_FINAL_ROUND] = "syvo_fnl_round", [T6_LINE_FIGHT] = "syvo_fight", [T6_LINE_KO] = "syvo_ko",
     [T6_LINE_TIME_UP] = "syvo_timeup", [T6_LINE_DOUBLE_KO] = "syvo_wko", [T6_LINE_PERFECT] = "syvo_prfct",
@@ -205,11 +211,9 @@ static void play_unless_playing(const Sound *sound) {
 // A body falling to the floor, and the stage's own impact (water, snow) where it has one.
 static void stage_fall(void) {
     play_unless_playing(numbered(BODY_FALL_SOUND));
-    for (int index = 0; index < sound_count; index++) {
-        if (sounds[index].owner == SHARED && strstr(sounds[index].name, "_impact_")) {
-            play_unless_playing(&sounds[index]);
-            return;
-        }
+    for (size_t index = 0; index < sizeof IMPACTS / sizeof IMPACTS[0]; index++) {
+        if (strcmp(playing->stage, IMPACTS[index].stage) == 0 && playing->floor_level >= IMPACTS[index].lowest_level)
+            play_unless_playing(numbered(IMPACTS[index].sound));
     }
 }
 

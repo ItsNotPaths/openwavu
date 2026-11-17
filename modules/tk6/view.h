@@ -10,7 +10,7 @@
 #include "sim/throw.h"
 #include "sim/world.h"
 
-enum { T6_VIEW_VERSION = 11 };
+enum { T6_VIEW_VERSION = 12 };
 
 typedef struct {  // the fighter fields the presenter's hand poses read
     T6PoseProp right_pose, left_pose;  // the hand channel properties
@@ -83,6 +83,7 @@ typedef struct {
     int32_t timer;        // frames left on the round clock
     uint32_t wins_needed;
     char stage[T6_NAME_BYTES];  // the db stage id
+    int32_t floor_level;        // T6World.floor_level
     T6ViewFighter fighters[T6_FIGHTER_COUNT];
     bool snap;             // a scene cut: the fighters jump, so the display must not blend into this frame
     int8_t focus;          // the side an intro or win pose is about, -1: none
