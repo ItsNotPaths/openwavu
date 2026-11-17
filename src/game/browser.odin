@@ -100,10 +100,17 @@ browser :: proc(b: ^Browser, u: ^ui.Ui) -> (import_picked: bool) {
 			}
 		}
 		if clay.UI()(ui.scroll(u, clay.ID("Files"))) {
-			if parent, ok := up(b.dir); ok && ui.list_row(u, clay.ID("Up"), "../", false) {
-				b.next = strings.clone(parent)
-			}
-			for entry, i in b.entries {
+			parent, has_parent := up(b.dir)
+			above := has_parent ? 1 : 0  // the ../ row
+			first, last := ui.visible_rows(u, clay.ID("Files"), above + len(b.entries))
+			ui.row_spacer(first)
+			for row in first ..< last {
+				if row < above {
+					if ui.list_row(u, clay.ID("Up"), "../", false) do b.next = strings.clone(parent)
+					continue
+				}
+				i := row - above
+				entry := b.entries[i]
 				folder := entry.type == .Directory
 				name := folder ? fmt.tprintf("%s/", entry.name) : entry.name
 				if ui.list_row(u, clay.ID("Entry", u32(i)), name, slice.contains(b.picked[:], entry.fullpath)) {
@@ -114,6 +121,7 @@ browser :: proc(b: ^Browser, u: ^ui.Ui) -> (import_picked: bool) {
 					}
 				}
 			}
+			ui.row_spacer(above + len(b.entries) - last)
 		}
 		if len(b.picked) > 0 {
 			if clay.UI()(ui.row(8)) {

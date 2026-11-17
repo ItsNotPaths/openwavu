@@ -150,6 +150,22 @@ scroll_offset :: proc(ui: ^Ui, id: clay.ElementId) -> clay.Vector2 {
 	return ui.scrolls[id.id]
 }
 
+// The rows of a list of fixed-height rows that are on screen in scroll container id. Clay has a cap on elements,
+// so a long list lays out only these, with row_spacer standing in for the rest.
+visible_rows :: proc(ui: ^Ui, id: clay.ElementId, count: int) -> (first, last: int) {
+	top := -ui.scrolls[id.id].y
+	height := ui.heights[id.id] if id.id in ui.heights else ui.size.y
+	first = clamp(int(top / ROW_HEIGHT), 0, count)
+	last = clamp(int((top + height) / ROW_HEIGHT) + 1, first, count)
+	return
+}
+
+row_spacer :: proc(rows: int) {
+	if rows > 0 {
+		if clay.UI()({layout = {sizing = {clay.SizingGrow({}), clay.SizingFixed(f32(rows * ROW_HEIGHT))}}}) {}
+	}
+}
+
 @(private)
 slot_box_ui :: proc(ui: ^Ui, id: clay.ElementId, name: string, art: ^sdl.Texture, glyph: string, selected: bool, badges: []Badge) -> (clicked: Slot_Click) {
 	s := interact(ui, id)
