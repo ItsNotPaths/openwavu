@@ -6,7 +6,7 @@ package fx
 
 import "core:encoding/json"
 
-VERSION :: 1
+VERSION :: 2
 
 Effect :: struct {
 	version:  u32,  // VERSION
@@ -28,12 +28,14 @@ Frame_Mode :: enum u32 {
 Blend :: enum u32 {
 	Alpha,
 	Add,
+	Distort,  // warps the scene behind it: the texture's red and green push the picture sideways and up
 }
 
 Orient :: enum u32 {
 	Camera,     // sprites face the camera
 	Direction,  // turned to the entry's `at` rotation (a hit direction)
 	Anchor,     // turned with the anchor bone
+	Velocity,   // stretched along the particle's own motion
 }
 
 // How a particle takes the anchor's position, rotation or scale.
@@ -54,11 +56,14 @@ Element :: struct {
 	frames:                                  []string,  // pack paths: a sprite's flipbook images, a mesh's glb
 	frame_mode:                              Frame_Mode,
 	frames_per_second:                       f32,
+	random_frame:                            bool,  // each particle starts on a random frame
 	blend:                                   Blend,
 	color:                                   [3]f32,  // times the texture; over 1 brightens
 	opacity:                                 f32,
 	orient:                                  Orient,
 	bind_position, bind_rotation, bind_scale: Bind,
+	position:                                [3]f32,  // where the element sits from the anchor
+	rotation:                                [4]f32,  // its turn from the anchor, a quaternion (x, y, z, w); zero = none
 	count:                                   u32,  // particles per spawn; the track count when there are tracks
 	delay:                                   f32,  // first spawn after the entry starts
 	period:                                  f32,  // spawns again every period; 0 = once
@@ -66,17 +71,23 @@ Element :: struct {
 	size, size_jitter:                       f32,  // quad half side, ribbon half width
 	depth_bias:                              f32,  // metres nearer than it is, for the draw order only
 	trail:                                   f32,  // ribbon: seconds of the anchor's past it spans
-	size_curve, opacity_curve:               []Key(f32),  // times size and opacity; none = 1
+	min_speed, max_speed:                    f32,  // ribbon: a point moving slower or faster (m/s) is not drawn; 0 = no bound
+	size_curve, opacity_curve:               []Key(f32),  // times size and opacity over life (a ribbon: head to tail); none = 1
 	color_curve:                             []Key([3]f32),  // times color; none = 1
 	motion:                                  Motion,
 	tracks:                                  []Track,  // baked paths: when present they replace motion
 }
 
-// Free particle motion from the birth point, along the entry's `at` forward direction.
+// Free particle motion from the birth point: out along a way picked around the element's +z, then world up and down.
 Motion :: struct {
 	box:                         [3]f32,  // random start offset, half sides
-	cone:                        f32,     // random spread around the direction; tau = any way
-	speed, speed_jitter:         f32,     // metres per second, plus or minus
+	sphere:                      bool,    // the way is any way, even over the sphere; else from pitch and yaw
+	pitch, pitch_jitter:         f32,     // the way's turn up from +z, plus or minus
+	yaw, yaw_jitter:             f32,     // and around y
+	offset, offset_jitter:       f32,     // start distance along the way
+	speed, speed_jitter:         f32,     // metres per second along the way, plus or minus
+	speed_end:                   f32,     // the speed at death, the same jitter added; it changes evenly over life
+	rise:                        f32,     // metres per second, world up
 	gravity:                     f32,     // metres per second squared, down
 	drag:                        f32,     // speed lost per second, as a fraction
 	floor:                       f32,     // dies this far below its birth height; 0 = never
@@ -94,7 +105,7 @@ Track :: struct {
 // An .fx file's effect, its slices and strings in allocator; false when it is no effect of a version this reads.
 read :: proc(data: []byte, allocator := context.allocator) -> (effect: Effect, ok: bool) {
 	if json.unmarshal(data, &effect, allocator = allocator) != nil do return
-	return effect, effect.version >= 1 && effect.version <= VERSION
+	return effect, effect.version == VERSION
 }
 
 write :: proc(effect: Effect, allocator := context.allocator) -> (data: []byte, ok: bool) {

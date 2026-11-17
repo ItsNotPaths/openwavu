@@ -9,6 +9,12 @@ import "core:slice"
 import sdl "vendor:sdl3"
 
 COLOR_FORMAT :: sdl.GPUTextureFormat.R8G8B8A8_UNORM
+DISTORTION_FORMAT :: sdl.GPUTextureFormat.R16G16_FLOAT
+ADDED_UP :: sdl.GPUColorTargetBlendState{
+	enable_blend = true,
+	src_color_blendfactor = .ONE, dst_color_blendfactor = .ONE, color_blend_op = .ADD,
+	src_alpha_blendfactor = .ONE, dst_alpha_blendfactor = .ONE, alpha_blend_op = .ADD,
+}
 DEPTH_FORMAT :: sdl.GPUTextureFormat.D32_FLOAT
 LIGHTS :: 4  // scene.frag
 NEAR :: 0.05
@@ -42,6 +48,7 @@ Draw :: struct {
 	draw_order: int,  // stage layer sort value, lower first; 0 for the rest
 	sort_bias: f32,   // metres nearer the camera it sorts among blended draws
 	blend_state: Blend_State,
+	distort: bool,  // draws screen offsets into the distortion target instead of color (fx.Blend.Distort)
 	unlit:   bool,  // base color only, no scene lights
 	double_sided: bool,  // false: back faces culled
 	reflection: Reflection,
@@ -60,6 +67,7 @@ Pipeline_Key :: struct {
 	blend:        bool,
 	blend_state:  Blend_State,  // zero when not blend
 	double_sided: bool,
+	distort:      bool,  // distort.frag into the distortion target, added up
 }
 
 // A sphere map added onto the base color, looked up by the camera-to-vertex direction (TK5 NU_mEnvMap shaders).
@@ -101,6 +109,10 @@ Gpu :: struct {
 	sampler:       ^sdl.GPUSampler,
 	white:         ^sdl.GPUTexture,
 	color, depth:  ^sdl.GPUTexture,  // the targets, made at size
+	distortion:    ^sdl.GPUTexture,  // screen offsets the distorting effects draw, made at size
+	color_copy:    ^sdl.GPUTexture,  // the scene before the warp, made at size
+	distort_shader: ^sdl.GPUShader,  // distort.frag, for the mesh pipelines
+	distort_quad_pipeline, warp_pipeline: ^sdl.GPUGraphicsPipeline,
 	size:          [2]u32,
 	joints:        ^sdl.GPUBuffer,   // every draw's joints of this frame, in draw order
 	joint_upload:  ^sdl.GPUTransferBuffer,
@@ -118,7 +130,9 @@ gpu_create :: proc(device: ^sdl.GPUDevice) -> (gpu: Gpu, ok: bool) {
 	gpu.vertex_shader = shader(device, #load("../../build/shaders/scene.vert.spv"), .VERTEX, storage_buffers = 1, uniform_buffers = 2) or_return
 	gpu.fragment_shader = shader(device, #load("../../build/shaders/scene.frag.spv"), .FRAGMENT, samplers = 2, uniform_buffers = 2) or_return
 	if scene_pipeline(&gpu, {}) == nil do return
-	gpu.fx_pipeline, gpu.fx_add_pipeline = fx_pipelines(device) or_return
+	gpu.distort_shader = shader(device, #load("../../build/shaders/distort.frag.spv"), .FRAGMENT, samplers = 2, uniform_buffers = 2) or_return
+	gpu.fx_pipeline, gpu.fx_add_pipeline, gpu.distort_quad_pipeline = fx_pipelines(device) or_return
+	gpu.warp_pipeline = warp_pipeline(device) or_return
 	gpu.sampler = sdl.CreateGPUSampler(device, {min_filter = .LINEAR, mag_filter = .LINEAR, mipmap_mode = .LINEAR, address_mode_u = .REPEAT, address_mode_v = .REPEAT, address_mode_w = .REPEAT})
 	if gpu.sampler == nil do return
 	white := [4]u8{255, 255, 255, 255}
@@ -143,7 +157,8 @@ scene_pipeline :: proc(gpu: ^Gpu, key: Pipeline_Key) -> ^sdl.GPUGraphicsPipeline
 		{5, 0, .FLOAT4, u32(offset_of(Vertex, color))},
 	}
 	targets := []sdl.GPUColorTargetDescription{{format = COLOR_FORMAT}}
-	if key.blend {
+	if key.distort do targets[0] = {format = DISTORTION_FORMAT, blend_state = ADDED_UP}
+	if key.blend && !key.distort {
 		targets[0].blend_state = {
 			enable_blend = true,
 			src_color_blendfactor = key.blend_state.source, dst_color_blendfactor = key.blend_state.destination, color_blend_op = key.blend_state.operation,
@@ -152,7 +167,7 @@ scene_pipeline :: proc(gpu: ^Gpu, key: Pipeline_Key) -> ^sdl.GPUGraphicsPipeline
 	}
 	info := sdl.GPUGraphicsPipelineCreateInfo{
 		vertex_shader = gpu.vertex_shader,
-		fragment_shader = gpu.fragment_shader,
+		fragment_shader = key.distort ? gpu.distort_shader : gpu.fragment_shader,
 		vertex_input_state = {raw_data(buffers), u32(len(buffers)), raw_data(attributes), u32(len(attributes))},
 		primitive_type = .TRIANGLELIST,
 		rasterizer_state = {fill_mode = .FILL, cull_mode = key.double_sided ? .NONE : .BACK, front_face = .COUNTER_CLOCKWISE},
@@ -167,7 +182,7 @@ scene_pipeline :: proc(gpu: ^Gpu, key: Pipeline_Key) -> ^sdl.GPUGraphicsPipeline
 // Binds the draw's pipeline when it is not the bound one. false when SDL can not make it.
 @(private = "file")
 bind_pipeline :: proc(pass: ^sdl.GPURenderPass, gpu: ^Gpu, draw: Draw, bound: ^^sdl.GPUGraphicsPipeline) -> bool {
-	pipeline := scene_pipeline(gpu, {draw.blend, draw.blend ? draw.blend_state : {}, draw.double_sided})
+	pipeline := scene_pipeline(gpu, {draw.blend, draw.blend ? draw.blend_state : {}, draw.double_sided, draw.distort})
 	if pipeline == nil do return false
 	if pipeline != bound^ do sdl.BindGPUGraphicsPipeline(pass, pipeline)
 	bound^ = pipeline
@@ -188,6 +203,9 @@ gpu_destroy :: proc(gpu: ^Gpu) {
 	if gpu.fx_add_pipeline != nil do sdl.ReleaseGPUGraphicsPipeline(gpu.device, gpu.fx_add_pipeline)
 	if gpu.fx_vertices != nil do sdl.ReleaseGPUBuffer(gpu.device, gpu.fx_vertices)
 	if gpu.fx_upload != nil do sdl.ReleaseGPUTransferBuffer(gpu.device, gpu.fx_upload)
+	if gpu.distort_shader != nil do sdl.ReleaseGPUShader(gpu.device, gpu.distort_shader)
+	if gpu.distort_quad_pipeline != nil do sdl.ReleaseGPUGraphicsPipeline(gpu.device, gpu.distort_quad_pipeline)
+	if gpu.warp_pipeline != nil do sdl.ReleaseGPUGraphicsPipeline(gpu.device, gpu.warp_pipeline)
 	gpu^ = {device = gpu.device}
 }
 
@@ -250,7 +268,7 @@ draw_3d :: proc(gpu: ^Gpu, command: ^sdl.GPUCommandBuffer, size: [2]u32, scene: 
 
 	clear := scene.fog.end > 0 ? scene.fog.color : [4]f32{0, 0, 0, 1}
 	color := sdl.GPUColorTargetInfo{texture = gpu.color, clear_color = sdl.FColor(clear), load_op = .CLEAR, store_op = .STORE}
-	depth := sdl.GPUDepthStencilTargetInfo{texture = gpu.depth, clear_depth = 1, load_op = .CLEAR, store_op = .DONT_CARE}
+	depth := sdl.GPUDepthStencilTargetInfo{texture = gpu.depth, clear_depth = 1, load_op = .CLEAR, store_op = .STORE}
 	pass := sdl.BeginGPURenderPass(command, &color, 1, &depth)
 	camera := scene.camera.position
 	frame := Frame{camera_matrix(scene.camera, f32(size.x) / f32(size.y)), {camera.x, camera.y, camera.z, 1}}
@@ -267,7 +285,12 @@ draw_3d :: proc(gpu: ^Gpu, command: ^sdl.GPUCommandBuffer, size: [2]u32, scene: 
 		distance:   f32,  // of its centre from the camera, less its sort bias
 	}
 	blended := make([dynamic]Blended, context.temp_allocator)
+	distorting := slice.any_of_proc(effects.quads[:], proc(quad: Fx_Quad) -> bool {return quad.distort})
 	for draw, index in draws {
+		if draw.distort {
+			distorting = true
+			continue
+		}
 		if !draw.blend {
 			if bind_pipeline(pass, gpu, draw, &bound) do draw_one(command, pass, gpu, draw, joint_bases[index])
 			continue
@@ -285,21 +308,51 @@ draw_3d :: proc(gpu: ^Gpu, command: ^sdl.GPUCommandBuffer, size: [2]u32, scene: 
 		if !bind_pipeline(pass, gpu, draw, &bound) do continue
 		draw_one(command, pass, gpu, draw, joint_bases[entry.index])
 	}
-	draw_fx(pass, gpu, effects.quads[:])
+	draw_fx(pass, gpu, effects.quads[:], false)
 	sdl.EndGPURenderPass(pass)
+	if distorting do distort(gpu, command, size, draws, joint_bases, effects)
 	return true
+}
+
+// The distorting draws and quads add screen offsets into gpu.distortion (behind the scene's depth), then the scene is
+// read back through them.
+@(private = "file")
+distort :: proc(gpu: ^Gpu, command: ^sdl.GPUCommandBuffer, size: [2]u32, draws: []Draw, joint_bases: []u32, effects: Fx_Quads) {
+	offsets := sdl.GPUColorTargetInfo{texture = gpu.distortion, load_op = .CLEAR, store_op = .STORE}
+	depth := sdl.GPUDepthStencilTargetInfo{texture = gpu.depth, load_op = .LOAD, store_op = .DONT_CARE}
+	pass := sdl.BeginGPURenderPass(command, &offsets, 1, &depth)
+	if len(effects.vertices) > 0 do draw_fx(pass, gpu, effects.quads[:], true)
+	bound: ^sdl.GPUGraphicsPipeline
+	if gpu.joints != nil do sdl.BindGPUVertexStorageBuffers(pass, 0, &gpu.joints, 1)
+	for draw, index in draws {
+		if draw.distort && bind_pipeline(pass, gpu, draw, &bound) do draw_one(command, pass, gpu, draw, joint_bases[index])
+	}
+	sdl.EndGPURenderPass(pass)
+
+	copy := sdl.BeginGPUCopyPass(command)
+	sdl.CopyGPUTextureToTexture(copy, {texture = gpu.color}, {texture = gpu.color_copy}, size.x, size.y, 1, false)
+	sdl.EndGPUCopyPass(copy)
+
+	color := sdl.GPUColorTargetInfo{texture = gpu.color, load_op = .DONT_CARE, store_op = .STORE}
+	pass = sdl.BeginGPURenderPass(command, &color, 1, nil)
+	sdl.BindGPUGraphicsPipeline(pass, gpu.warp_pipeline)
+	bindings := [2]sdl.GPUTextureSamplerBinding{{gpu.color_copy, gpu.sampler}, {gpu.distortion, gpu.sampler}}
+	sdl.BindGPUFragmentSamplers(pass, 0, &bindings[0], len(bindings))
+	sdl.DrawGPUPrimitives(pass, 3, 1, 0, 0)
+	sdl.EndGPURenderPass(pass)
 }
 
 // Far to near, so alpha quads blend over the ones behind them.
 @(private = "file")
-draw_fx :: proc(pass: ^sdl.GPURenderPass, gpu: ^Gpu, quads: []Fx_Quad) {
+draw_fx :: proc(pass: ^sdl.GPURenderPass, gpu: ^Gpu, quads: []Fx_Quad, distorting: bool) {
 	if len(quads) == 0 do return
 	slice.sort_by(quads, proc(first, second: Fx_Quad) -> bool {return first.distance > second.distance})
 	vertices := sdl.GPUBufferBinding{gpu.fx_vertices, 0}
 	sdl.BindGPUVertexBuffers(pass, 0, &vertices, 1)
 	bound: ^sdl.GPUGraphicsPipeline
 	for quad in quads {
-		pipeline := quad.add ? gpu.fx_add_pipeline : gpu.fx_pipeline
+		if quad.distort != distorting do continue
+		pipeline := distorting ? gpu.distort_quad_pipeline : quad.add ? gpu.fx_add_pipeline : gpu.fx_pipeline
 		if pipeline != bound do sdl.BindGPUGraphicsPipeline(pass, pipeline)
 		bound = pipeline
 		binding := sdl.GPUTextureSamplerBinding{quad.texture != nil ? quad.texture : gpu.white, gpu.sampler}
@@ -308,9 +361,10 @@ draw_fx :: proc(pass: ^sdl.GPURenderPass, gpu: ^Gpu, quads: []Fx_Quad) {
 	}
 }
 
-// The alpha and the additive pipeline of effect quads: tested against the scene's depth, writing none.
+// The alpha and the additive pipeline of effect quads, and the distorting one into the distortion target: tested
+// against the scene's depth, writing none.
 @(private = "file")
-fx_pipelines :: proc(device: ^sdl.GPUDevice) -> (alpha, add: ^sdl.GPUGraphicsPipeline, ok: bool) {
+fx_pipelines :: proc(device: ^sdl.GPUDevice) -> (alpha, add, distort: ^sdl.GPUGraphicsPipeline, ok: bool) {
 	vertex_shader := shader(device, #load("../../build/shaders/fx.vert.spv"), .VERTEX, uniform_buffers = 1) or_return
 	defer sdl.ReleaseGPUShader(device, vertex_shader)
 	fragment_shader := shader(device, #load("../../build/shaders/fx.frag.spv"), .FRAGMENT, samplers = 1) or_return
@@ -339,7 +393,30 @@ fx_pipelines :: proc(device: ^sdl.GPUDevice) -> (alpha, add: ^sdl.GPUGraphicsPip
 	targets[0].blend_state.dst_color_blendfactor = .ONE
 	targets[0].blend_state.src_alpha_blendfactor, targets[0].blend_state.dst_alpha_blendfactor = .ZERO, .ONE
 	add = sdl.CreateGPUGraphicsPipeline(device, info)
-	return alpha, add, alpha != nil && add != nil
+	distort_shader := shader(device, #load("../../build/shaders/distort_quad.frag.spv"), .FRAGMENT, samplers = 1) or_return
+	defer sdl.ReleaseGPUShader(device, distort_shader)
+	targets[0] = {format = DISTORTION_FORMAT, blend_state = ADDED_UP}
+	info.fragment_shader = distort_shader
+	distort = sdl.CreateGPUGraphicsPipeline(device, info)
+	return alpha, add, distort, alpha != nil && add != nil && distort != nil
+}
+
+// One screen triangle: the scene copy read through the distortion offsets.
+@(private = "file")
+warp_pipeline :: proc(device: ^sdl.GPUDevice) -> (pipeline: ^sdl.GPUGraphicsPipeline, ok: bool) {
+	vertex_shader := shader(device, #load("../../build/shaders/warp.vert.spv"), .VERTEX) or_return
+	defer sdl.ReleaseGPUShader(device, vertex_shader)
+	fragment_shader := shader(device, #load("../../build/shaders/warp.frag.spv"), .FRAGMENT, samplers = 2) or_return
+	defer sdl.ReleaseGPUShader(device, fragment_shader)
+	targets := []sdl.GPUColorTargetDescription{{format = COLOR_FORMAT}}
+	pipeline = sdl.CreateGPUGraphicsPipeline(device, {
+		vertex_shader = vertex_shader,
+		fragment_shader = fragment_shader,
+		primitive_type = .TRIANGLELIST,
+		rasterizer_state = {fill_mode = .FILL, cull_mode = .NONE},
+		target_info = {color_target_descriptions = raw_data(targets), num_color_targets = 1},
+	})
+	return pipeline, pipeline != nil
 }
 
 // The quads' vertices into gpu.fx_vertices, in a copy pass before the render pass; the buffer grows to fit.
@@ -509,7 +586,9 @@ gpu_targets :: proc(gpu: ^Gpu, size: [2]u32) -> (ok: bool) {
 	gpu.size = size
 	gpu.color = sdl.CreateGPUTexture(gpu.device, {type = .D2, format = COLOR_FORMAT, usage = {.COLOR_TARGET, .SAMPLER}, width = size.x, height = size.y, layer_count_or_depth = 1, num_levels = 1})
 	gpu.depth = sdl.CreateGPUTexture(gpu.device, {type = .D2, format = DEPTH_FORMAT, usage = {.DEPTH_STENCIL_TARGET}, width = size.x, height = size.y, layer_count_or_depth = 1, num_levels = 1})
-	if gpu.color == nil || gpu.depth == nil {
+	gpu.distortion = sdl.CreateGPUTexture(gpu.device, {type = .D2, format = DISTORTION_FORMAT, usage = {.COLOR_TARGET, .SAMPLER}, width = size.x, height = size.y, layer_count_or_depth = 1, num_levels = 1})
+	gpu.color_copy = sdl.CreateGPUTexture(gpu.device, {type = .D2, format = COLOR_FORMAT, usage = {.SAMPLER}, width = size.x, height = size.y, layer_count_or_depth = 1, num_levels = 1})
+	if gpu.color == nil || gpu.depth == nil || gpu.distortion == nil || gpu.color_copy == nil {
 		release_targets(gpu)  // half made would pass the size check next frame
 		return false
 	}
@@ -520,7 +599,9 @@ gpu_targets :: proc(gpu: ^Gpu, size: [2]u32) -> (ok: bool) {
 release_targets :: proc(gpu: ^Gpu) {
 	if gpu.color != nil do sdl.ReleaseGPUTexture(gpu.device, gpu.color)
 	if gpu.depth != nil do sdl.ReleaseGPUTexture(gpu.device, gpu.depth)
-	gpu.color, gpu.depth = nil, nil
+	if gpu.distortion != nil do sdl.ReleaseGPUTexture(gpu.device, gpu.distortion)
+	if gpu.color_copy != nil do sdl.ReleaseGPUTexture(gpu.device, gpu.color_copy)
+	gpu.color, gpu.depth, gpu.distortion, gpu.color_copy = nil, nil, nil, nil
 }
 
 // All draws' joints into g.joints, in a copy pass before the render pass; the buffer grows to fit.

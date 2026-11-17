@@ -2,6 +2,7 @@
 // the same Vulkan device (docs/app.md).
 package render
 
+import "core:slice"
 import sdl "vendor:sdl3"
 
 Renderer :: struct {
@@ -116,6 +117,7 @@ draw_scene :: proc(renderer: ^Renderer, assets: ^Assets, alpha, seconds: f32) ->
 	renderer.swings.seconds = seconds
 	draws := assets != nil ? scene_draws(shown, assets, &renderer.gpu, &renderer.swings) : nil
 	effects := assets != nil ? fx_quads(&renderer.scenes, shown, assets, &renderer.gpu) : {}
+	if len(effects.meshes) > 0 do draws = slice.concatenate([][]Draw{draws, effects.meshes[:]}, context.temp_allocator)
 	if !draw_3d(&renderer.gpu, command, renderer.gpu.size, shown, draws, effects) {
 		_ = sdl.CancelGPUCommandBuffer(command)
 		return false

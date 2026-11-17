@@ -80,6 +80,7 @@ typedef struct {
 	OwTransform at;          // from the bone, or in the world
 	float age;               // seconds since it started
 	uint32_t seed;
+	float fade;              // 0 = full strength, 1 = gone (a glow fading in or out)
 } OwFx;
 
 typedef struct {

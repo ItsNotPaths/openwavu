@@ -72,6 +72,7 @@ Fx :: struct {
 	at:                 Transform,
 	age:                f32,
 	seed:               u32,
+	fade:               f32,  // 0 = full strength, 1 = gone
 }
 
 Scene :: struct {

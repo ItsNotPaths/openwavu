@@ -75,9 +75,12 @@ record_motion :: proc(record: formats.Efp_Record, sphere: bool) -> (motion: fx.M
 	if record.flags & formats.EFP_RANDOM_START != 0 {
 		motion.box = [3]f32{f32(record.box[0]), f32(record.box[1]), f32(record.box[2])} * spread * METRES
 	}
-	motion.cone = sphere ? math.TAU : f32(record.cone) * math.TAU / 100
+	motion.sphere = sphere || record.cone >= 100
+	motion.yaw_jitter = f32(record.cone) * math.TAU / 200
+	motion.pitch_jitter = motion.yaw_jitter
 	motion.speed = f32(record.speed) * 0.1 * METRES * TICKS
 	motion.speed_jitter = motion.speed * f32(record.speed_jitter) * 0.01
+	motion.speed_end = motion.speed
 	motion.gravity = EFP_GRAVITY
 	return
 }
