@@ -14,6 +14,7 @@ static const float AHEAD = 4.096f;         // metres: the point in front of the 
 static const float MOST_PUSH = 0.0174533f;  // radians a frame: 1 degree
 static const float CUT_TURN = 0.174533f;   // a camera turn above this in one frame is a cut: 10 degrees
 static const float PI = 3.14159265f;
+static const float FRAMES_PER_SECOND = 60.0f;
 static const OwQuat NO_TURN = {0, 0, 0, 1};
 
 typedef struct {
@@ -110,8 +111,9 @@ static void follow(float midpoint_x, float midpoint_z) {
     stage.midpoint_z = midpoint_z;
 }
 
-static OwNode stage_node(const char *id, uint32_t part, OwVec3 position, OwQuat rotation, uint32_t flags) {
-    OwNode node = {.asset = stage.asset, .part = part, .flags = flags, .class = OW_CLASS_SCENERY};
+// clip_time is the clock of the stage's moving textures (water, fire cells): the world frame, so replays match.
+static OwNode stage_node(const T6View *view, const char *id, uint32_t part, OwVec3 position, OwQuat rotation, uint32_t flags) {
+    OwNode node = {.asset = stage.asset, .part = part, .clip_time = (float)view->frame / FRAMES_PER_SECOND, .flags = flags, .class = OW_CLASS_SCENERY};
     node.transform = (OwTransform){.position = position, .rotation = rotation, .scale = {1, 1, 1}};
     snprintf(node.id, sizeof node.id, "%s", id);
     return node;
@@ -119,7 +121,7 @@ static OwNode stage_node(const char *id, uint32_t part, OwVec3 position, OwQuat 
 
 // The game's tile pool: each tile takes the copy of itself nearest the focus, whole periods away, and is
 // hidden past the radius. Here the floor is drawn turned back by the world turn about the fighters' midpoint.
-static uint32_t tile_nodes(OwNode *nodes, uint32_t max, bool snap) {
+static uint32_t tile_nodes(const T6View *view, OwNode *nodes, uint32_t max, bool snap) {
     uint32_t count = 0;
     OwQuat floor_turn = {0, sinf(-stage.world_turn / 2), 0, cosf(-stage.world_turn / 2)};
     for (int at = 0; at < stage.tile_count && count < max; at++) {
@@ -136,7 +138,7 @@ static uint32_t tile_nodes(OwNode *nodes, uint32_t max, bool snap) {
         OwVec3 position = {stage.midpoint_x + offset_x, 0, stage.midpoint_z + offset_z};
         char id[32];
         snprintf(id, sizeof id, "stage.tile.%u", tile->part);
-        nodes[count++] = stage_node(id, tile->part, position, floor_turn, snap || jumped ? OW_NODE_NO_BLEND : 0);
+        nodes[count++] = stage_node(view, id, tile->part, position, floor_turn, snap || jumped ? OW_NODE_NO_BLEND : 0);
     }
     return count;
 }
@@ -144,7 +146,7 @@ static uint32_t tile_nodes(OwNode *nodes, uint32_t max, bool snap) {
 uint32_t t6_stage_nodes(const T6View *view, OwCamera camera, float midpoint_x, float midpoint_z, OwNode *nodes, uint32_t max) {
     if (!stage.asset || max == 0) return 0;
     if (stage.radius <= 0) {
-        nodes[0] = stage_node("stage", 0, (OwVec3){0, 0, 0}, NO_TURN, 0);
+        nodes[0] = stage_node(view, "stage", 0, (OwVec3){0, 0, 0}, NO_TURN, 0);
         return 1;
     }
     if (!stage.started || view->snap || view->frame < stage.frame) restart(view, camera, midpoint_x, midpoint_z);
@@ -158,7 +160,7 @@ uint32_t t6_stage_nodes(const T6View *view, OwCamera camera, float midpoint_x, f
         if (layer == TILE_LAYER) continue;
         char id[32];
         snprintf(id, sizeof id, "stage.layer.%u", layer);
-        nodes[count++] = stage_node(id, layer + 1, midpoint, NO_TURN, view->snap ? OW_NODE_NO_BLEND : 0);
+        nodes[count++] = stage_node(view, id, layer + 1, midpoint, NO_TURN, view->snap ? OW_NODE_NO_BLEND : 0);
     }
-    return count + tile_nodes(nodes + count, max - count, view->snap);
+    return count + tile_nodes(view, nodes + count, max - count, view->snap);
 }

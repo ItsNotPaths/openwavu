@@ -18,9 +18,9 @@ BODY_BONES :: 23  // animated by the 23 channels; the rest are helpers
 
 // Writes root/file. blends: the game's blend table, which a pass's dst_factor picks a row of. skeleton: nil for unskinned (stage) geometry; mop: its swing joint values. matrices: per mesh, row vectors in file units, or nil.
 // layers: per mesh of a stage, or nil; glb node k is then the root of layer k, the meshes its children, with
-// layer_orders[k] as its extras draw_order.
+// layer_orders[k] as its extras draw_order. animations: per mesh, its node's extras texture_animation, or nil.
 // Mesh k is glb node first_mesh_node + k.
-write_model :: proc(root, file: string, meshes: []formats.Mesh, textures: tk5_convert.Texture_Files, blends: []gltf.Blend, skeleton: Maybe(formats.Skeleton), matrices: []Maybe([16]f32) = nil, layers: []int = nil, layer_orders: []int = nil, mop: formats.Mop = {}) -> (first_mesh_node: int, ok: bool) {
+write_model :: proc(root, file: string, meshes: []formats.Mesh, textures: tk5_convert.Texture_Files, blends: []gltf.Blend, skeleton: Maybe(formats.Skeleton), matrices: []Maybe([16]f32) = nil, layers: []int = nil, layer_orders: []int = nil, mop: formats.Mop = {}, animations: []gltf.Texture_Animation = nil) -> (first_mesh_node: int, ok: bool) {
 	context.allocator = context.temp_allocator
 	g: gltf.Gltf
 	scene: gltf.Scene
@@ -60,10 +60,10 @@ write_model :: proc(root, file: string, meshes: []formats.Mesh, textures: tk5_co
 		}
 		append(&g.meshes, out)
 		node := gltf.Node{name = mesh.name, mesh = len(g.meshes) - 1, skin = skin}
-		if bias, has_bias := sort_bias(mesh.name); has_bias {
-			node.extras = make(json.Object)
-			node.extras["sort_bias"] = json.Float(bias)
-		}
+		extras := make(json.Object)
+		if bias, has_bias := sort_bias(mesh.name); has_bias do extras["sort_bias"] = json.Float(bias)
+		if animations != nil && animations[mesh_index] != {} do extras["texture_animation"] = as_json(animations[mesh_index])
+		if len(extras) > 0 do node.extras = extras
 		if matrices != nil {
 			if m, has := matrices[mesh_index].?; has && m != IDENTITY {
 				node.transform = make([]f32, 16)
@@ -98,6 +98,7 @@ Material_Look :: struct {
 	unlit:  bool,  // a mesh with no normals (stages): its vertex colours are the baked light
 	double_sided: bool,  // cull_mode not GL_BACK, and not an opaque closed poly
 	reflection: Reflection,
+	still_base: bool,  // a node's texture animation moves another of its textures
 }
 
 // A sphere map added onto the base texture, from the camera-to-vertex direction turned by NU_mEnvMap (no normals).
@@ -152,6 +153,7 @@ material :: proc(g: ^gltf.Gltf, materials: ^Materials, passes: []formats.Materia
 	cutoff, keep_below := alpha_test(passes[0])
 	opaque_closed := closed && passes[0].dst_factor == 0
 	look := Material_Look{hash = len(passes[0].textures) > 0 ? passes[0].textures[0].hash : 0, cutoff = cutoff, keep_below = keep_below, blend_mode = passes[0].dst_factor, unlit = unlit, double_sided = passes[0].cull_mode != GL_BACK && !opaque_closed}
+	look.still_base = moves_other_texture(passes[0].flags)
 	reflects: bool
 	if look.reflection, reflects = reflection(passes[0]); reflects do look.hash = passes[0].textures[1].hash
 	if m, seen := materials.by_look[look]; seen do return m
@@ -178,17 +180,30 @@ material :: proc(g: ^gltf.Gltf, materials: ^Materials, passes: []formats.Materia
 	if look.blend_mode != 0 && int(look.blend_mode) < len(materials.blends) do gltf.set_blend(g, &out, materials.blends[look.blend_mode])
 	if look.unlit do gltf.set_unlit(g, &out)
 	if look.keep_below > 0 do gltf.set_keep_below(g, &out, look.keep_below)
+	if look.still_base do extras["still_base"] = json.Boolean(true)
 	pass_values := make(json.Array)
-	for p in passes {
-		v, _ := json.marshal(p, allocator = context.temp_allocator)
-		parsed, _ := json.parse(v)
-		append(&pass_values, parsed)
-	}
+	for p in passes do append(&pass_values, as_json(p))
 	extras["tk5_passes"] = pass_values
 	out.extras = extras
 	append(&g.materials, out)
 	materials.by_look[look] = len(g.materials) - 1
 	return materials.by_look[look]
+}
+
+// The shaders that add the node's texture offset to their second UV set (illumination map, water ripples), not the
+// base color's (tk6decomp docs/data.md "Render records and water").
+@(private = "file")
+moves_other_texture :: proc(flags: u32) -> bool {
+	ILLUMINATION :: 0x10004a05
+	WATER :: 0x2a79  // the low half of the water family: 0x12002a79, 0x10002a79
+	return flags == ILLUMINATION || flags & 0xffff == WATER
+}
+
+@(private = "file")
+as_json :: proc(value: any) -> json.Value {
+	text, _ := json.marshal(value, allocator = context.temp_allocator)
+	parsed, _ := json.parse(text)
+	return parsed
 }
 
 // Per poly: no edge is open across the whole mesh. The game draws fighters double-sided; a closed poly is culled

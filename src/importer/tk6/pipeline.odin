@@ -6,6 +6,7 @@ import "core:slice"
 import "core:strings"
 import "core:sync"
 import "../../db"
+import "../../gltf"
 import tk6_convert "../../convert/tk6"
 import tk5_convert "../../convert/tk5"
 import tk6 "../../formats/tk6"
@@ -275,6 +276,7 @@ write_part :: proc(im: ^Import, owner, part, slot, skeleton_part: string, file: 
 
 // The six layers as one glb, each placed by its nodes, and the walls and floor.
 // (hole tk6-stage-look :tags (tk6 importer) :sev polish) stage blend modes, node anims (gyas) and the effect list are not read.
+// (hole tk6-stage-angle-fade :tags (tk6 importer look) :sev polish) render record +0xdc & 0xf fades (by the node's facing, camera distance) and & 0xf0 facing modes are not read.
 import_stage :: proc(im: ^Import, stage: tk6.Stage, music: db.Value) {
 	collision, has_collision := tk6.read_stage_collision(im.game, stage, context.temp_allocator)
 	if !has_collision {
@@ -285,7 +287,8 @@ import_stage :: proc(im: ^Import, stage: tk6.Stage, music: db.Value) {
 	meshes: [dynamic]tk5.Mesh
 	matrices: [dynamic]Maybe([16]f32)
 	layers: [dynamic]int
-	meshes.allocator, matrices.allocator, layers.allocator = context.temp_allocator, context.temp_allocator, context.temp_allocator
+	animations: [dynamic]gltf.Texture_Animation
+	meshes.allocator, matrices.allocator, layers.allocator, animations.allocator = context.temp_allocator, context.temp_allocator, context.temp_allocator, context.temp_allocator
 	for layer in 0 ..< tk6.STAGE_LAYERS {
 		read, ok := tk6.read_stage_layer(im.game, stage, layer, context.temp_allocator)
 		if !ok {
@@ -297,6 +300,7 @@ import_stage :: proc(im: ^Import, stage: tk6.Stage, music: db.Value) {
 		append(&meshes, ..read.meshes)
 		append(&matrices, ..read.matrices)
 		for _ in read.meshes do append(&layers, layer)
+		for animation in read.animations do append(&animations, tk6_convert.texture_animation(animation, len(animations)))
 	}
 	lower_stage(matrices[:], &collision)
 	// File layer k is the game's stage layer STAGE_LAYERS - 1 - k (its "stg_n" element; layer 0 holds the effects). Blended
@@ -305,7 +309,7 @@ import_stage :: proc(im: ^Import, stage: tk6.Stage, music: db.Value) {
 	for &order, layer in layer_orders do order = -layer
 	file := fmt.tprintf("stages/%s.glb", stage.id)
 	texture_files := write_textures(im, stage.id, textures)
-	if _, written := tk6_convert.write_model(im.root, file, meshes[:], texture_files, nil, nil, matrices[:], layers[:], layer_orders[:]); !written {
+	if _, written := tk6_convert.write_model(im.root, file, meshes[:], texture_files, nil, nil, matrices[:], layers[:], layer_orders[:], animations = animations[:]); !written {
 		fail(im, "stage %s: model did not write", stage.id)
 		return
 	}

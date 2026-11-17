@@ -147,3 +147,12 @@ add_collision_mesh :: proc(model: ^gltf.Gltf, root: ^gltf.Node, name: string, po
 	append(&model.nodes, gltf.Node{name = name, mesh = len(model.meshes) - 1})
 	append(&root.children, len(model.nodes) - 1)
 }
+
+// A node's texture animation as glTF extras. The game slides the texture by (U, -V) in the stored UVs, which glTF keeps.
+// A random start (the game rolls one per node) is spread by mesh number instead: not og game exact.
+texture_animation :: proc(animation: formats.Texture_Animation, mesh_number: int) -> (out: gltf.Texture_Animation) {
+	FRAMES_PER_SECOND :: 60
+	if animation.frames == 0 do return {scroll = {animation.scroll.x, -animation.scroll.y}}
+	start := animation.start >= 0 ? animation.start : mesh_number * 7
+	return {columns = animation.columns, rows = animation.rows, frames = animation.frames, frame_seconds = f32(animation.frames_per_cell) / FRAMES_PER_SECOND, start = start % animation.frames}
+}

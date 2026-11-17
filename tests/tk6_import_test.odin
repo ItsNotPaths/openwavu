@@ -207,6 +207,33 @@ tk6_import_models_load :: proc(t: ^testing.T) {
 	}
 }
 
+// Stage 00's waterfalls scroll and stage 01's fire steps through cells: the host places their textures differently a
+// moment later.
+@(test)
+tk6_stage_textures_move :: proc(t: ^testing.T) {
+	pack_dir, imported := tk6_pack(t)
+	if !imported do return
+	g, has_gpu := test_gpu_create(t)
+	if !has_gpu do return
+	defer test_gpu_destroy(&g)
+	files, opened := titlepack.open_files(pack_dir)
+	if !testing.expect(t, opened) do return
+	defer titlepack.close_files(&files)
+	assets := render.assets_create(files)
+	defer render.assets_destroy(&assets, &g)
+	for file in ([]string{"stages/stage_00.glb", "stages/stage_01.glb"}) {
+		loaded := render.asset_model(&assets, &g, render.asset_id(&assets, file))
+		if !testing.expectf(t, loaded != nil, "%s does not load", file) do continue
+		moving := 0
+		for node in loaded.nodes {
+			scale, offset := render.texture_place(node.texture_animation, 0)
+			later_scale, later_offset := render.texture_place(node.texture_animation, 0.7)
+			if scale != later_scale || offset != later_offset do moving += 1
+		}
+		testing.expectf(t, moving > 10, "%s: %d nodes with moving textures", file, moving)
+	}
+}
+
 // Every voice a fighter can shout, the announcer lines the presenter plays by name and each stage's music resolve to a
 // sound file of the pack.
 @(test)
