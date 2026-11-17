@@ -43,8 +43,10 @@ build_pack :: proc(inputs: []string, packs_dir: string, progress: ^Progress = ni
 	if hash_err != "" do return strings.clone(hash_err)
 	pack := join(packs, STOCK_PACK)
 	os.remove(titlepack.folder_hash_path(pack))
-	os.remove_all(pack)
-	if os.rename(stage, pack) != nil do return fmt.aprintf("cannot move the pack into %s", pack)
+	if remove_err := os.remove_all(pack); remove_err != nil && os.exists(pack) {
+		return fmt.aprintf("cannot remove the old pack %s: %v", pack, remove_err)
+	}
+	if rename_err := os.rename(stage, pack); rename_err != nil do return fmt.aprintf("cannot move the pack into %s: %v", pack, rename_err)
 	if hash_err = titlepack.write_folder_hash(pack, digest); hash_err != "" do return strings.clone(hash_err)
 	if progress != nil do sync.atomic_add(&progress.done, 1)
 	return

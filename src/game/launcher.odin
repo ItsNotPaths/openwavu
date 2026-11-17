@@ -121,7 +121,10 @@ launcher :: proc(l: ^Launcher, u: ^ui.Ui, r: ^render.Renderer) {
 	case Store_Pick: path = store_front(l, pick)
 	case Install_Screen:
 	}
-	if path != "" && path != l.front.path do front_open(&l.front, u, path, file)
+	if path != l.front.path {
+		front_close(&l.front)  // Windows can not replace a pack whose files are still open
+		if path != "" do front_open(&l.front, u, path, file)
+	}
 	showing_front := path != "" && l.front.err == ""
 	clicked_away := u.input.mouse_pressed && !clay.PointerOver(clay.ID("Popup")) && !clay.PointerOver(clay.ID("Settings"))  // Settings toggles it itself
 	if l.popup.open && (u.input.back || clicked_away) {
