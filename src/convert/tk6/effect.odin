@@ -10,10 +10,11 @@ import tk6 "../../formats/tk6"
 TICKS :: 60.0
 METRES :: 0.001
 
-// The game draws every quad batch at size x 100 mm (FUN_00175784, constant 0x8e3294); taken as the half side (corners
-// at +-1), which matches the user's eye. (hole tk6-effect-units :tags (tk6 effects) :sev polish) the quad corner
-// convention is not read from the shader, and mesh sizes are taken as plain scales of the mm mesh.
-QUAD_SIZE_UNIT :: 0.1  // metres of half side per size unit
+// The game draws every quad batch at size x 100 mm (FUN_00175784, constant 0x8e3294), the full side: the glow trail
+// draws its head sprite through the same call with the size its ribbon takes as the full width (FUN_00290970: edges at
+// size x 0.5, 0x8e6140). (hole tk6-effect-units :tags (tk6 effects) :sev polish) the vertex program's corners are not
+// read, and mesh sizes are taken as plain scales of the mm mesh.
+QUAD_SIZE_UNIT :: 0.05  // metres of half side per size unit
 MESH_SIZE_UNIT :: 1.0
 
 KIND_DISTORT :: 0x2203
@@ -178,7 +179,7 @@ glow_trail_effect :: proc(trail: tk6.Glow_Trail, texture: string, allocator := c
 	if trail.mode in GLOW_HEAD_MODES {
 		head := ribbon
 		head.kind, head.orient = .Sprite, .Camera
-		head.size = trail.size * METRES  // the same quad draw, half side = size
+		head.size = trail.size * METRES / 2  // the same quad draw: full side = size
 		head.count, head.life, head.period = 1, 1 / TICKS, 1 / TICKS
 		head.opacity_curve = nil
 		append(&elements, head)
