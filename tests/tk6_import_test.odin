@@ -9,6 +9,7 @@ import "core:sync"
 import "core:testing"
 import "../src/content"
 import "../src/db"
+import "../src/fx"
 import "../src/imports"
 import "../src/render"
 import "../src/sim"
@@ -230,6 +231,54 @@ tk6_sounds_resolve :: proc(t: ^testing.T) {
 	for db.step(stmt) == db.ROW {
 		file := string(db.column_text(stmt, 0))
 		testing.expectf(t, os.exists(strings.concatenate({pack_dir, "/", file}, context.temp_allocator)), "%s is missing", file)
+	}
+}
+
+// The shared effects are named by the game's ids and read in the host's reader: the hit spark (id 0) and the rage
+// stream (id 27, cmnrage01) are additive sprites with flipbook frames in the pack, the rage flames red and fading.
+@(test)
+tk6_shared_effects_load :: proc(t: ^testing.T) {
+	pack_dir, imported := tk6_pack(t)
+	if !imported do return
+	for id in ([]string{"0", "27"}) {
+		path := strings.concatenate({pack_dir, "/effects/common/", id, ".fx"}, context.temp_allocator)
+		data, err := os.read_entire_file(path, context.temp_allocator)
+		if !testing.expectf(t, err == nil, "%s is missing", path) do continue
+		effect, read := fx.read(data, context.temp_allocator)
+		if !testing.expectf(t, read && len(effect.elements) > 0, "%s does not read", path) do continue
+		sprite := effect.elements[0]
+		testing.expect_value(t, sprite.kind, fx.Element_Kind.Sprite)
+		testing.expect_value(t, sprite.blend, fx.Blend.Add)
+		for frame in sprite.frames do testing.expectf(t, os.exists(strings.concatenate({pack_dir, "/", frame}, context.temp_allocator)), "%s is missing", frame)
+		if id != "27" do continue
+		start, end := sprite.color_curve[0].value, sprite.color_curve[len(sprite.color_curve) - 1].value
+		testing.expect(t, start.r > start.g && start.r > start.b, "rage flames are not red")
+		testing.expect(t, sprite.opacity_curve[len(sprite.opacity_curve) - 1].value < sprite.opacity_curve[0].value, "rage flames do not fade")
+		testing.expect(t, end.r > end.g, "rage flames end not red")
+	}
+}
+
+// Kazuya's default costume glows: ki charge trails off both hands (joints 10, 14) and rage trails on arms and legs, each
+// a ribbon effect in the pack.
+@(test)
+tk6_glow_trails_import :: proc(t: ^testing.T) {
+	pack_dir, imported := tk6_pack(t)
+	if !imported do return
+	handle: ^db.Sqlite
+	defer db.close_v2(handle)
+	database := strings.clone_to_cstring(strings.concatenate({pack_dir, "/tk6.db"}, context.temp_allocator), context.temp_allocator)
+	if !testing.expect_value(t, db.open_v2(database, &handle, db.OPEN_READWRITE, nil), db.OK) do return
+	testing.expect_value(t, count(handle, "SELECT count(*) FROM glow_trail WHERE character = 'kazuya' AND costume = '1' AND mode = 1 AND joint IN (10, 14)"), 2)
+	testing.expect(t, count(handle, "SELECT count(*) FROM glow_trail WHERE character = 'kazuya' AND costume = '1' AND mode IN (2, 4)") >= 8, "no rage trails")
+	stmt: ^db.Stmt
+	defer db.finalize(stmt)
+	if !testing.expect_value(t, db.prepare_v2(handle, "SELECT effect FROM glow_trail", -1, &stmt, nil), db.OK) do return
+	for db.step(stmt) == db.ROW {
+		path := strings.concatenate({pack_dir, "/", string(db.column_text(stmt, 0))}, context.temp_allocator)
+		data, err := os.read_entire_file(path, context.temp_allocator)
+		if !testing.expectf(t, err == nil, "%s is missing", path) do continue
+		effect, read := fx.read(data, context.temp_allocator)
+		testing.expectf(t, read && effect.elements[0].kind == .Ribbon, "%s is no ribbon", path)
 	}
 }
 

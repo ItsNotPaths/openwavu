@@ -43,7 +43,7 @@ run :: proc(usrdir, root: string, progress: ^Progress = nil) -> (err: string) {
 		for key in im.textures do delete(key)
 		delete(im.textures)
 	}
-	for dir in ([]string{"anims", "music", "parts", "sounds", "stages", "textures"}) {
+	for dir in ([]string{"anims", "effects", "music", "parts", "sounds", "stages", "textures"}) {
 		if !make_dir(join(root, dir)) do return fmt.tprintf("cannot create %s", join(root, dir))
 	}
 	im.w, err = db.create(join(root, DATABASE), TK6_SCHEMA)
@@ -68,7 +68,13 @@ run :: proc(usrdir, root: string, progress: ^Progress = nil) -> (err: string) {
 		free_all(context.temp_allocator)
 		step(&im)
 	}
-	stage_music := import_sounds(&im, usrdir)
+	elf, eboot_read := read_eboot(&im, usrdir)
+	defer delete(elf)
+	stage_music: map[int]string
+	if eboot_read {
+		stage_music = import_sounds(&im, elf)
+		import_shared_effects(&im, elf)
+	}
 	defer delete_stage_music(stage_music)
 	for stage, number in tk6.STAGES {
 		music: db.Value = db.Null{}
@@ -80,6 +86,23 @@ run :: proc(usrdir, root: string, progress: ^Progress = nil) -> (err: string) {
 	}
 	if err = db.finish(w); err != "" do return err
 	return im.failure
+}
+
+// EBOOT.BIN decrypted with the disc's keys; its tables are found by shape (sound, effect names).
+read_eboot :: proc(im: ^Import, usrdir: string) -> (elf: []byte, ok: bool) {
+	self, read_error := os.read_entire_file(join(usrdir, "EBOOT.BIN"), context.allocator)
+	if read_error != nil {
+		fail(im, "cannot read EBOOT.BIN")
+		return
+	}
+	defer delete(self)
+	decrypt_error: string
+	elf, decrypt_error = ps3.decrypt_self(self, nil)
+	if decrypt_error != "" {
+		fail(im, "EBOOT.BIN: %s", decrypt_error)
+		return
+	}
+	return elf, true
 }
 
 // A part that does not read would change the stock hash, so it can not play online: the import fails instead.
@@ -195,7 +218,7 @@ import_costume :: proc(im: ^Import, character: tk6.Character, costume: int, bone
 	}
 	hidden := make(map[int]bool, context.temp_allocator)
 	for part in worn.parts {
-		// (hole tk6-costume-effects :tags (tk6 importer look) :sev polish) aura and rage glow parts (effect models, particles in section 9) are skipped.
+		// (hole tk6-costume-effects :tags (tk6 importer look effects) :sev polish) effect parts are skipped: their effect libraries (sections 11, 12: Kazuya kazlaser, kaz_lasercharge) and particles (section 9) are not imported.
 		if tk6.is_effect_model(im.game, tk6.part_file(character, part.slot)) do continue
 		for mesh in part.hidden_meshes do hidden[mesh] = true
 		part_id := fmt.tprintf("%s_part_%d", id, part.slot)
@@ -208,6 +231,7 @@ import_costume :: proc(im: ^Import, character: tk6.Character, costume: int, bone
 	meshes := slice.map_keys(hidden, context.temp_allocator) or_else nil
 	slice.sort(meshes)
 	for mesh in meshes do db.insert(w, "part_hidden_mesh", body_part, i64(first_mesh_node + mesh + 1))
+	write_glow_trails(im, character, name, worn.glow_trails)
 }
 
 // One model file as parts/<owner>/<part>.glb on its own skeleton (the body's bones, then its cloth joints), and its

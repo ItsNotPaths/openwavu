@@ -1,31 +1,17 @@
 package tk6_importer
 
 import "core:fmt"
-import "core:os"
 import "core:strings"
 import "../../db"
 import tk5 "../../formats/tk5"
 import tk6 "../../formats/tk6"
-import "../../ps3"
 import tk5_importer "../tk5"
 
 // The versus banks as sounds/<bank>/<idx>.flac with their record names and sound numbers, the voice table, and each
 // stage's music as music/<bank>.flac (stereo). Returns the music of each stage number (delete_stage_music). The scenario campaign's banks
 // and the menu music are left out.
-import_sounds :: proc(im: ^Import, usrdir: string) -> (stage_music: map[int]string) {
+import_sounds :: proc(im: ^Import, elf: []byte) -> (stage_music: map[int]string) {
 	defer step(im)
-	self, read_error := os.read_entire_file(join(usrdir, "EBOOT.BIN"), context.allocator)
-	if read_error != nil {
-		fail(im, "cannot read EBOOT.BIN")
-		return
-	}
-	defer delete(self)
-	elf, decrypt_error := ps3.decrypt_self(self, nil)
-	if decrypt_error != "" {
-		fail(im, "EBOOT.BIN: %s", decrypt_error)
-		return
-	}
-	defer delete(elf)
 	tables, found := tk6.read_sound_tables(elf)
 	if !found {
 		fail(im, "the sound tables are not in EBOOT.BIN")

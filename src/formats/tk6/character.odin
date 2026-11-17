@@ -89,9 +89,24 @@ Costume_Part :: struct {
 	hidden_meshes: []int,
 }
 
+// A glow trail of a worn item (tk6decomp data.md "Glow trails"): the last ribbon points of a point on a bone.
+Glow_Trail :: struct {
+	part:        int,     // the item's part slot: its file's section 8 holds the texture
+	bone:        int,     // BONE record
+	offset:      [3]f32,  // mm from the bone
+	size:        f32,     // mm: ribbon width, head glow side
+	points:      int,     // ribbon points, one a frame
+	blend:       int,
+	alpha:       f32,
+	color:       [3]f32,
+	texture:     int,     // section 8 entry
+	mode:        int,
+}
+
 // The parts a default costume (PLAYER_ONE, ...) wears on the body model, the body's texture set and the colours.
 Costume :: struct {
 	parts:            []Costume_Part,
+	glow_trails:      []Glow_Trail,
 	body_texture_set: int,  // MODEL_TEXTURE_SETS set; SCALP_HAIR_SET when a part wants hair painted on the scalp
 	colours:          [COLOUR_CHANNELS]int,  // one palette for every part (Kazuya 1P: red gloves and footwraps)
 }
@@ -105,12 +120,19 @@ read_costume :: proc(game: Game_Files, character: Character, costume: int, alloc
 	if len(files) < 2 do return
 	definitions := read_item_definitions(files[0], context.temp_allocator) or_return
 	list := make([dynamic]Costume_Part, allocator)
+	trails := make([dynamic]Glow_Trail, allocator)
 	for definition in definitions {
 		if definition.costumes & (1 << uint(costume)) == 0 || definition.part == NO_PART do continue
 		wear(&list, int(definition.part), definition.hidden_meshes, allocator)
+		for trail in definition.glow_trails {
+			worn := trail
+			worn.part = int(definition.part)
+			append(&trails, worn)
+		}
 		if definition.scalp_hair do out.body_texture_set = SCALP_HAIR_SET
 	}
 	out.parts = list[:]
+	out.glow_trails = trails[:]
 	records := read_shop_records(files[1], context.temp_allocator) or_else nil
 	for record in records {
 		if record.price != 0 || record.costume != costume do continue
@@ -160,14 +182,20 @@ read_shop_records :: proc(table: []byte, allocator := context.allocator) -> (rec
 
 // Definition record ("IM03"): name, then u32 words: [5] low byte the default costumes that wear it (bit n = costume n, 0 = shop only), [11] the part slot or NO_PART, [13] 1: the body
 // wants hair painted on the scalp (hair parts), and lists {u32 target, u32 count, u32 0, u32 value[count]}; target
-// BODY_MESHES lists body meshes the part covers.
+// BODY_MESHES lists body meshes the part covers. The record ends in its glow trails, GLOW_TRAIL_SIZE each, as many as the
+// byte at GLOW_TRAIL_COUNT (FUN_000cbe74).
 @(private = "file")
 Item_Definition :: struct {
 	costumes:      u8,
 	part:          u32,
 	scalp_hair:    bool,
 	hidden_meshes: []int,
+	glow_trails:   []Glow_Trail,
 }
+
+GLOW_TRAIL_COUNT :: 0x48
+PART_BONE_FIRST :: 600  // glow trail bones from here are the part's own (FUN_00031dac)
+GLOW_TRAIL_SIZE :: 0x50
 
 DEFINITION_WORDS :: 0x3c
 DEFINITION_LISTS :: DEFINITION_WORDS + 4 * 14
@@ -187,8 +215,33 @@ read_item_definitions :: proc(table: []byte, allocator := context.allocator) -> 
 		word :: proc(record: []byte, number: int) -> u32 {return tk5.be_u32(record, DEFINITION_WORDS + 4 * number)}
 		definition.costumes, definition.part, definition.scalp_hair = u8(word(record, 5)), word(record, 11), word(record, 13) == 1
 		definition.hidden_meshes = hidden_meshes(record, allocator)
+		definition.glow_trails = read_glow_trails(record, allocator)
 	}
 	return definitions, true
+}
+
+@(private = "file")
+read_glow_trails :: proc(record: []byte, allocator := context.allocator) -> []Glow_Trail {
+	count := int(record[GLOW_TRAIL_COUNT])
+	first := len(record) - count * GLOW_TRAIL_SIZE
+	if first < DEFINITION_LISTS do return nil
+	trails := make([]Glow_Trail, count, allocator)
+	for &trail, index in trails {
+		at := first + index * GLOW_TRAIL_SIZE
+		f := proc(record: []byte, at: int) -> f32 {return tk5.be_f32(record, at)}
+		trail = {
+			bone = int(tk5.be_u32(record, at + 0x04)),
+			offset = {f(record, at + 0x08), f(record, at + 0x0c), f(record, at + 0x10)},
+			size = f(record, at + 0x20),
+			points = int(f(record, at + 0x24)),
+			blend = int(record[at + 0x31]),
+			alpha = f(record, at + 0x38),
+			color = {f(record, at + 0x3c), f(record, at + 0x40), f(record, at + 0x44)},
+			texture = int(tk5.be_u32(record, at + 0x48)),
+			mode = int(record[at + 0x4c]),
+		}
+	}
+	return trails
 }
 
 // The first run of body mesh lists after the fixed words [likely: some records put other words before it].

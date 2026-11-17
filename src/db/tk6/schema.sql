@@ -791,6 +791,18 @@ CREATE TABLE costume_index (
 );
 
 -- Sound ids of the sim's cues (tk6decomp data.md "Sound"). A voice character is the character's file number.
+-- A costume's glow trails (tk6decomp data.md "Glow trails"): a ribbon off a point of the fighter, shown while its mode holds.
+CREATE TABLE glow_trail (
+	character TEXT NOT NULL,
+	costume   TEXT NOT NULL,
+	trail     INTEGER NOT NULL,
+	joint     INTEGER NOT NULL,  -- glb joint it follows (BONE record + 1)
+	mode      INTEGER NOT NULL,  -- 0 always, 1 and 3 ki charge (next hit a forced counter hit), 2 and 4 rage
+	effect    TEXT NOT NULL,     -- the .fx file
+	PRIMARY KEY (character, costume, trail),
+	FOREIGN KEY (character, costume) REFERENCES costume(character, id)
+);
+
 CREATE TABLE costume_voice (
 	character TEXT NOT NULL,
 	costume   TEXT NOT NULL,

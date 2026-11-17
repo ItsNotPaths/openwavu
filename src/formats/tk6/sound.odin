@@ -77,37 +77,6 @@ read_sound_tables :: proc(elf: []byte, allocator := context.allocator) -> (table
 	return tables, len(tables.banks) > 0
 }
 
-@(private = "file")
-Elf_Image :: struct {
-	elf:   []byte,
-	loads: []tk5.Elf_Load,
-}
-
-// The big endian word at vaddr; missing outside the image.
-@(private = "file")
-word :: proc(image: Elf_Image, vaddr: u64, missing: u32 = 0) -> u32 {
-	for load in image.loads {
-		if vaddr >= load.vaddr && vaddr + 4 <= load.vaddr + u64(load.size) do return tk5.be_u32(image.elf, load.offset + int(vaddr - load.vaddr))
-	}
-	return missing
-}
-
-// A short printable NUL-ended string at vaddr.
-@(private = "file")
-text_at :: proc(image: Elf_Image, vaddr: u32) -> (text: string, ok: bool) {
-	MAX_LENGTH :: 64
-	for load in image.loads {
-		if u64(vaddr) < load.vaddr || u64(vaddr) >= load.vaddr + u64(load.size) do continue
-		start := load.offset + int(u64(vaddr) - load.vaddr)
-		for at in start ..< min(start + MAX_LENGTH, len(image.elf)) {
-			value := image.elf[at]
-			if value == 0 do return string(image.elf[start:at]), at > start
-			if value < 0x20 || value >= 0x7f do return
-		}
-	}
-	return
-}
-
 // Rows of 6 words: name ("se_Chr_kaz"), bank id, record count, record name list, kind, owner.
 @(private = "file")
 find_banks :: proc(image: Elf_Image, allocator := context.allocator) -> []Sound_Bank {
@@ -200,17 +169,6 @@ starts_voices :: proc(image: Elf_Image, table: u64) -> bool {
 		if count > 0 && word(image, u64(word(image, row)), NONE) != u32(voice) do return false
 	}
 	return true
-}
-
-// The first vaddr where starts holds and `size` bytes fit; 0 for none.
-@(private = "file")
-find_table :: proc(image: Elf_Image, size: int, starts: proc(image: Elf_Image, table: u64) -> bool) -> u64 {
-	for load in image.loads {
-		for vaddr := load.vaddr; vaddr + u64(size) <= load.vaddr + u64(load.size); vaddr += 4 {
-			if starts(image, vaddr) do return vaddr
-		}
-	}
-	return 0
 }
 
 delete_pac_directory :: proc(entries: []Pac_Entry) {
