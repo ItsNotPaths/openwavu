@@ -282,6 +282,31 @@ tk6_glow_trails_import :: proc(t: ^testing.T) {
 	}
 }
 
+// Every character's own effect plays: about a thousand moves play row 0 of the costume's effect item (property 0x8019),
+// and Kazuya's laser charge is his row 2.
+@(test)
+tk6_costume_effects_import :: proc(t: ^testing.T) {
+	pack_dir, imported := tk6_pack(t)
+	if !imported do return
+	handle: ^db.Sqlite
+	defer db.close_v2(handle)
+	database := strings.clone_to_cstring(strings.concatenate({pack_dir, "/tk6.db"}, context.temp_allocator), context.temp_allocator)
+	if !testing.expect_value(t, db.open_v2(database, &handle, db.OPEN_READWRITE, nil), db.OK) do return
+	without := count(handle, "SELECT count(*) FROM character WHERE id != 'mokujin' AND id NOT IN (SELECT character FROM costume_effect WHERE costume = '1' AND row = 0)")
+	testing.expect_value(t, without, 0)
+	testing.expect_value(t, count(handle, "SELECT count(*) FROM costume_effect WHERE character = 'kazuya' AND costume = '1' AND row = 2"), 1)
+	stmt: ^db.Stmt
+	defer db.finalize(stmt)
+	if !testing.expect_value(t, db.prepare_v2(handle, "SELECT DISTINCT effect FROM costume_effect", -1, &stmt, nil), db.OK) do return
+	for db.step(stmt) == db.ROW {
+		path := strings.concatenate({pack_dir, "/", string(db.column_text(stmt, 0))}, context.temp_allocator)
+		data, err := os.read_entire_file(path, context.temp_allocator)
+		if !testing.expectf(t, err == nil, "%s is missing", path) do continue
+		effect, read := fx.read(data, context.temp_allocator)
+		testing.expectf(t, read && len(effect.elements) > 0, "%s does not read", path)
+	}
+}
+
 // Every intro and win pose flies its own shot: its camera clip is in the pack, and clip k goes with the k-th pose, so
 // nearly every shot lasts as long as its pose (a few poses hold past their shot).
 @(test)

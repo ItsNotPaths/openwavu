@@ -103,10 +103,20 @@ Glow_Trail :: struct {
 	mode:        int,
 }
 
+// A row of a worn effect item (FUN_000ce678, kind 0x19000): move properties and heavy hits play the item's rows by
+// number (FUN_000e46d0, mode 0 at the point given).
+Effect_Row :: struct {
+	part:  int,  // the item's part slot: its file's sections 11, 12 hold the effect library
+	row:   int,
+	bone:  int,  // BONE record
+	scene: int,  // in the part's library
+}
+
 // The parts a default costume (PLAYER_ONE, ...) wears on the body model, the body's texture set and the colours.
 Costume :: struct {
 	parts:            []Costume_Part,
 	glow_trails:      []Glow_Trail,
+	effect_rows:      []Effect_Row,
 	body_texture_set: int,  // MODEL_TEXTURE_SETS set; SCALP_HAIR_SET when a part wants hair painted on the scalp
 	colours:          [COLOUR_CHANNELS]int,  // one palette for every part (Kazuya 1P: red gloves and footwraps)
 }
@@ -121,6 +131,7 @@ read_costume :: proc(game: Game_Files, character: Character, costume: int, alloc
 	definitions := read_item_definitions(files[0], context.temp_allocator) or_return
 	list := make([dynamic]Costume_Part, allocator)
 	trails := make([dynamic]Glow_Trail, allocator)
+	rows := make([dynamic]Effect_Row, allocator)
 	for definition in definitions {
 		if definition.costumes & (1 << uint(costume)) == 0 || definition.part == NO_PART do continue
 		wear(&list, int(definition.part), definition.hidden_meshes, allocator)
@@ -129,10 +140,16 @@ read_costume :: proc(game: Game_Files, character: Character, costume: int, alloc
 			worn.part = int(definition.part)
 			append(&trails, worn)
 		}
+		for row in definition.effect_rows {
+			worn := row
+			worn.part = int(definition.part)
+			append(&rows, worn)
+		}
 		if definition.scalp_hair do out.body_texture_set = SCALP_HAIR_SET
 	}
 	out.parts = list[:]
 	out.glow_trails = trails[:]
+	out.effect_rows = rows[:]
 	records := read_shop_records(files[1], context.temp_allocator) or_else nil
 	for record in records {
 		if record.price != 0 || record.costume != costume do continue
@@ -182,8 +199,9 @@ read_shop_records :: proc(table: []byte, allocator := context.allocator) -> (rec
 
 // Definition record ("IM03"): name, then u32 words: [5] low byte the default costumes that wear it (bit n = costume n, 0 = shop only), [11] the part slot or NO_PART, [13] 1: the body
 // wants hair painted on the scalp (hair parts), and lists {u32 target, u32 count, u32 0, u32 value[count]}; target
-// BODY_MESHES lists body meshes the part covers. The record ends in its glow trails, GLOW_TRAIL_SIZE each, as many as the
-// byte at GLOW_TRAIL_COUNT (FUN_000cbe74).
+// BODY_MESHES lists body meshes the part covers. The record ends in its effect rows (EFFECT_ROW_SIZE each, FUN_000cb314),
+// two blocks of 0xc records, then its glow trails (GLOW_TRAIL_SIZE each, FUN_000cbe74); the counts are bytes at
+// EFFECT_ROW_COUNT, TAIL_COUNTS and GLOW_TRAIL_COUNT (FUN_000ce678).
 @(private = "file")
 Item_Definition :: struct {
 	costumes:      u8,
@@ -191,9 +209,17 @@ Item_Definition :: struct {
 	scalp_hair:    bool,
 	hidden_meshes: []int,
 	glow_trails:   []Glow_Trail,
+	effect_rows:   []Effect_Row,
 }
 
 GLOW_TRAIL_COUNT :: 0x48
+EFFECT_ROW_COUNT :: 0x45
+TAIL_COUNTS :: [2]int{0x46, 0x47}
+TAIL_RECORD_SIZE :: 0xc
+EFFECT_ROW_SIZE :: 0x20
+// The row key of the items named "Effect": the rows properties and hits play (the block of part kind 1, FUN_001b3f30).
+// (hole tk6-effect-row-keys :tags (tk6 effects) :sev polish) rows of other keys (Devil Jin's wings, Alisa's thrusters: 0x3a) are left out; they go to the blocks of property 0x802f.
+EFFECT_ROW_KEY :: 0x39
 PART_BONE_FIRST :: 600  // glow trail bones from here are the part's own (FUN_00031dac)
 GLOW_TRAIL_SIZE :: 0x50
 
@@ -216,6 +242,7 @@ read_item_definitions :: proc(table: []byte, allocator := context.allocator) -> 
 		definition.costumes, definition.part, definition.scalp_hair = u8(word(record, 5)), word(record, 11), word(record, 13) == 1
 		definition.hidden_meshes = hidden_meshes(record, allocator)
 		definition.glow_trails = read_glow_trails(record, allocator)
+		definition.effect_rows = read_effect_rows(record, allocator)
 	}
 	return definitions, true
 }
@@ -242,6 +269,22 @@ read_glow_trails :: proc(record: []byte, allocator := context.allocator) -> []Gl
 		}
 	}
 	return trails
+}
+
+@(private = "file")
+read_effect_rows :: proc(record: []byte, allocator := context.allocator) -> []Effect_Row {
+	count := int(record[EFFECT_ROW_COUNT])
+	end := len(record) - int(record[GLOW_TRAIL_COUNT]) * GLOW_TRAIL_SIZE
+	for at in TAIL_COUNTS do end -= int(record[at]) * TAIL_RECORD_SIZE
+	first := end - count * EFFECT_ROW_SIZE
+	if first < DEFINITION_LISTS do return nil
+	rows := make([dynamic]Effect_Row, allocator)
+	for index in 0 ..< count {
+		at := first + index * EFFECT_ROW_SIZE
+		if record[at + 0x10] != EFFECT_ROW_KEY do continue
+		append(&rows, Effect_Row{row = int(tk5.be_u32(record, at + 4)), bone = int(tk5.be_u32(record, at + 8)), scene = int(tk5.be_u32(record, at + 0xc))})
+	}
+	return rows[:]
 }
 
 // The first run of body mesh lists after the fixed words [likely: some records put other words before it].

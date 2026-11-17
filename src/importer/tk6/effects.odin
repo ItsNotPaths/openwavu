@@ -25,29 +25,102 @@ import_shared_effects :: proc(im: ^Import, elf: []byte) {
 		fail(im, "the shared effect library did not read")
 		return
 	}
-	flipbooks := write_flipbooks(im, "effects", library.flipbooks)
-	meshes := write_meshes(im, library)
-	scenes := make(map[string]tk6.Effect_Scene, context.temp_allocator)
-	for scene in library.scenes do scenes[scene.name] = scene
+	scenes := write_library(im, "effects", "effects/meshes", library)
 	if !make_dir(join(im.root, "effects", "common")) {
 		fail(im, "cannot create effects/common")
 		return
 	}
 	for id, name in names {
 		scene := scenes[name] or_continue
-		effect := tk6_convert.scene_effect(scene, library.elements, flipbooks, meshes, context.temp_allocator) or_continue
-		file := fmt.tprintf("effects/common/%d.fx", id)
-		encoded, written := fx.write(effect, context.temp_allocator)
-		if !written || os.write_entire_file(join(im.root, file), encoded) != nil do fail(im, "cannot write %s", file)
+		write_effect(im, scene, fmt.tprintf("effects/common/%d.fx", id))
 	}
 }
 
-// Each effect mesh as effects/meshes/<n>.glb, its textures under textures/effects; "" for one that does not read.
+// The library's flipbook frames as textures of owner and its meshes under folder; its scenes by name, ready to convert.
 @(private = "file")
-write_meshes :: proc(im: ^Import, library: tk6.Effect_Library) -> (files: []string) {
+Library_Files :: struct {
+	library:   tk6.Effect_Library,
+	flipbooks: [][]string,
+	meshes:    []string,
+}
+
+@(private = "file")
+Scene_Files :: struct {
+	scene: tk6.Effect_Scene,
+	files: ^Library_Files,
+}
+
+@(private = "file")
+write_library :: proc(im: ^Import, owner, folder: string, library: tk6.Effect_Library) -> map[string]Scene_Files {
+	files := new(Library_Files, context.temp_allocator)
+	files^ = {library, write_flipbooks(im, owner, library.flipbooks), write_meshes(im, folder, library)}
+	scenes := make(map[string]Scene_Files, context.temp_allocator)
+	for scene in library.scenes do scenes[scene.name] = {scene, files}
+	return scenes
+}
+
+@(private = "file")
+write_effect :: proc(im: ^Import, scene: Scene_Files, file: string) -> bool {
+	effect := tk6_convert.scene_effect(scene.scene, scene.files.library.elements, scene.files.flipbooks, scene.files.meshes, context.temp_allocator) or_return
+	encoded, written := fx.write(effect, context.temp_allocator)
+	if !written || os.write_entire_file(join(im.root, file), encoded) != nil {
+		fail(im, "cannot write %s", file)
+		return false
+	}
+	return true
+}
+
+PART_EFFECTS :: 11  // an effect item's part file sections: its effect library and its media (as the shared file's sections 1, 0)
+PART_EFFECT_MEDIA :: 12
+
+// The rows of a costume's effect items as effects/<character>/part<slot>_<scene>.fx and costume_effect rows.
+write_costume_effects :: proc(im: ^Import, character: tk6.Character, costume: string, rows: []tk6.Effect_Row) {
+	if len(rows) == 0 do return
+	if !make_dir(join(im.root, "effects", character.id)) {
+		fail(im, "cannot create effects/%s", character.id)
+		return
+	}
+	libraries := make(map[int][]Scene_Files, context.temp_allocator)
+	counts := make(map[int]int, context.temp_allocator)
+	for row in rows {
+		scenes, read := libraries[row.part]
+		if !read {
+			scenes = read_part_library(im, character, row.part)
+			libraries[row.part] = scenes
+		}
+		if row.scene >= len(scenes) do continue
+		file := fmt.tprintf("effects/%s/part%d_%d.fx", character.id, row.part, row.scene)
+		if !os.exists(join(im.root, file)) && !write_effect(im, scenes[row.scene], file) do continue
+		db.insert(&im.w, "costume_effect", character.id, costume, i64(row.row), i64(counts[row.row]), file)
+		counts[row.row] += 1
+	}
+}
+
+// The scenes of a part's own effect library in library order; none when the part has no library.
+@(private = "file")
+read_part_library :: proc(im: ^Import, character: tk6.Character, part: int) -> []Scene_Files {
+	data, read_data := read_file(im, tk6.part_file(character, part))
+	files, split := tk6.sections(data, context.temp_allocator)
+	if !read_data || !split || len(files) <= PART_EFFECT_MEDIA || len(files[PART_EFFECTS]) == 0 do return nil
+	library, read := tk6.read_effect_library(files[PART_EFFECTS], files[PART_EFFECT_MEDIA], context.temp_allocator)
+	if !read {
+		fail(im, "%s: part %d's effect library did not read", character.id, part)
+		return nil
+	}
+	owner := fmt.tprintf("%s_part%d_effects", character.id, part)
+	named := write_library(im, owner, fmt.tprintf("effects/%s/part%d_meshes", character.id, part), library)
+	scenes := make([]Scene_Files, len(library.scenes), context.temp_allocator)
+	for scene, index in library.scenes do scenes[index] = named[scene.name]
+	return scenes
+}
+
+// Each effect mesh as <folder>/<n>.glb, its textures under textures/effects; "" for one that does not read.
+@(private = "file")
+write_meshes :: proc(im: ^Import, folder: string, library: tk6.Effect_Library) -> (files: []string) {
 	files = make([]string, len(library.meshes), context.temp_allocator)
-	if !make_dir(join(im.root, "effects", "meshes")) {
-		fail(im, "cannot create effects/meshes")
+	if len(library.meshes) == 0 do return
+	if !make_dir(join(im.root, folder)) {
+		fail(im, "cannot create %s", folder)
 		return
 	}
 	textures := make(tk5_convert.Textures, context.temp_allocator)
@@ -59,7 +132,7 @@ write_meshes :: proc(im: ^Import, library: tk6.Effect_Library) -> (files: []stri
 	for data, index in library.meshes {
 		meshes, read := tk5.read_ndp3(data, context.temp_allocator, tk6.MATERIAL_SLOTS)
 		if !read do continue
-		file := fmt.tprintf("effects/meshes/%d.glb", index)
+		file := fmt.tprintf("%s/%d.glb", folder, index)
 		if _, written := tk6_convert.write_model(im.root, file, meshes, texture_files, nil, nil); !written {
 			fail(im, "cannot write %s", file)
 			continue

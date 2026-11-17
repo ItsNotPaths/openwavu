@@ -753,23 +753,16 @@ CREATE TABLE move_camera (
 	FOREIGN KEY (tracks, track) REFERENCES anim(character, idx)
 );
 
--- A fighter's own effects: record n of the character's EFP as an effect def (tk5decomp docs/effects.md section 4).
--- Characters that share a model container share the files.
-CREATE TABLE character_effect (
-	character TEXT NOT NULL REFERENCES character(id),
-	record    INTEGER NOT NULL,
-	file      TEXT NOT NULL,  -- effects/<owner>/<record>.fx
-	PRIMARY KEY (character, record)
-);
-
--- The character hit table: a heavy clean hit plays row 0, properties 0x8019..0x801d play a row of their own.
-CREATE TABLE character_effect_row (
-	character TEXT NOT NULL REFERENCES character(id),
-	row       INTEGER NOT NULL,  -- 0..15
-	records   INTEGER NOT NULL,  -- bit n: record n plays
-	sound_row INTEGER NOT NULL,  -- -1: none
-	light     INTEGER NOT NULL,  -- 1: record 0's colour also lights the hit point for a moment
-	PRIMARY KEY (character, row)
+-- The effects of a costume's effect items by row (tk6decomp data.md "Character effect rows"): move properties 0x8019..0x801d
+-- and a heavy clean hit (row 0) play every effect of a row at a point.
+CREATE TABLE costume_effect (
+	character TEXT NOT NULL,
+	costume   TEXT NOT NULL,
+	row       INTEGER NOT NULL,
+	number    INTEGER NOT NULL,  -- 0, 1, ...: a row may play several effects
+	effect    TEXT NOT NULL,     -- the .fx file
+	PRIMARY KEY (character, costume, row, number),
+	FOREIGN KEY (character, costume) REFERENCES costume(character, id)
 );
 
 -- The arena ring of a stage (FUN_001bf15c): fighters farther apart than pull_in are pulled onto a circle of radius. mm.

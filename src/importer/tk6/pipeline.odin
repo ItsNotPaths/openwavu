@@ -218,7 +218,7 @@ import_costume :: proc(im: ^Import, character: tk6.Character, costume: int, bone
 	}
 	hidden := make(map[int]bool, context.temp_allocator)
 	for part in worn.parts {
-		// (hole tk6-costume-effects :tags (tk6 importer look effects) :sev polish) effect parts are skipped: their effect libraries (sections 11, 12: Kazuya kazlaser, kaz_lasercharge) and particles (section 9) are not imported.
+		// (hole tk6-costume-effects :tags (tk6 importer look effects) :sev polish) effect parts are not drawn: their particles (section 9) are not imported.
 		if tk6.is_effect_model(im.game, tk6.part_file(character, part.slot)) do continue
 		for mesh in part.hidden_meshes do hidden[mesh] = true
 		part_id := fmt.tprintf("%s_part_%d", id, part.slot)
@@ -232,6 +232,7 @@ import_costume :: proc(im: ^Import, character: tk6.Character, costume: int, bone
 	slice.sort(meshes)
 	for mesh in meshes do db.insert(w, "part_hidden_mesh", body_part, i64(first_mesh_node + mesh + 1))
 	write_glow_trails(im, character, name, worn.glow_trails)
+	write_costume_effects(im, character, name, worn.effect_rows)
 }
 
 // One model file as parts/<owner>/<part>.glb on its own skeleton (the body's bones, then its cloth joints), and its
