@@ -9,11 +9,13 @@
 typedef struct SDL_AudioStream SDL_AudioStream;
 
 enum { OW_SOUND_VOICES = 8 };  // the most sounds one channel plays at once
+enum { OW_SOUND_PATH_BYTES = 128 };
 
 // Sounds that share a mix. With 1 voice a new sound cuts the old one; with more they overlap, and when all are busy the
 // new one cuts the oldest.
 typedef struct {
 	SDL_AudioStream *streams[OW_SOUND_VOICES];
+	char files[OW_SOUND_VOICES][OW_SOUND_PATH_BYTES];  // the file each voice played last
 	uint32_t voices, next;
 } OwSoundChannel;
 
@@ -28,6 +30,8 @@ bool ow_sound_channel_open(OwSoundChannel *channel, uint32_t voices);
 void ow_sound_channel_close(OwSoundChannel *channel);
 // Plays a FLAC file of the pack; false when it is missing or not FLAC.
 bool ow_sound_play(OwSoundChannel *channel, OwStr path, OwSoundTone tone);
+// True while the file still plays on one of the channel's voices.
+bool ow_sound_playing(const OwSoundChannel *channel, OwStr path);
 // Cuts every sound of the channel.
 void ow_sound_stop(OwSoundChannel *channel);
 

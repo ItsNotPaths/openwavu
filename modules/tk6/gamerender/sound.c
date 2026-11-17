@@ -197,12 +197,17 @@ static void random_voice(int side, uint32_t value) {
     if (count > 0) play_row(side, kind, (int)((value & NUMBER_MASK) % (uint32_t)count));
 }
 
+// Landings come a few frames apart; a second copy of the same sound would smear it.
+static void play_unless_playing(const Sound *sound) {
+    if (sound && !ow_sound_playing(&effects, (OwStr){(uint32_t)strlen(sound->file), sound->file})) play_sound(sound, &effects);
+}
+
 // A body falling to the floor, and the stage's own impact (water, snow) where it has one.
 static void stage_fall(void) {
-    play_sound(numbered(BODY_FALL_SOUND), &effects);
+    play_unless_playing(numbered(BODY_FALL_SOUND));
     for (int index = 0; index < sound_count; index++) {
         if (sounds[index].owner == SHARED && strstr(sounds[index].name, "_impact_")) {
-            play_sound(&sounds[index], &effects);
+            play_unless_playing(&sounds[index]);
             return;
         }
     }

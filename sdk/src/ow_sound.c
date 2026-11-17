@@ -1,4 +1,5 @@
 // The SDK sound helper: FLAC through dr_flac, played on SDL audio streams (the pack's SDL imports).
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <SDL3/SDL_audio.h>
@@ -43,13 +44,24 @@ void ow_sound_channel_close(OwSoundChannel *channel) {
 }
 
 // An idle voice, else the next in turn: the oldest.
-static SDL_AudioStream *free_voice(OwSoundChannel *channel) {
+static uint32_t free_voice(OwSoundChannel *channel) {
 	for (uint32_t voice = 0; voice < channel->voices; voice++) {
-		if (SDL_GetAudioStreamQueued(channel->streams[voice]) == 0) return channel->streams[voice];
+		if (SDL_GetAudioStreamQueued(channel->streams[voice]) == 0) return voice;
 	}
-	SDL_AudioStream *oldest = channel->streams[channel->next];
+	uint32_t oldest = channel->next;
 	channel->next = (channel->next + 1) % channel->voices;
 	return oldest;
+}
+
+static bool same_file(const char *file, OwStr path) {
+	return path.len < OW_SOUND_PATH_BYTES && strncmp(file, path.data, path.len) == 0 && file[path.len] == 0;
+}
+
+bool ow_sound_playing(const OwSoundChannel *channel, OwStr path) {
+	for (uint32_t voice = 0; voice < channel->voices; voice++) {
+		if (SDL_GetAudioStreamQueued(channel->streams[voice]) > 0 && same_file(channel->files[voice], path)) return true;
+	}
+	return false;
 }
 
 // The whole file in memory, owned by the caller; NULL when it is missing.
@@ -91,7 +103,9 @@ bool ow_sound_play(OwSoundChannel *channel, OwStr path, OwSoundTone tone) {
 	float *mixed = to_mix(samples, channels, frames, tone);
 	drflac_free(samples, NULL);
 	if (mixed == NULL) return false;
-	SDL_AudioStream *stream = free_voice(channel);
+	uint32_t voice = free_voice(channel);
+	SDL_AudioStream *stream = channel->streams[voice];
+	snprintf(channel->files[voice], OW_SOUND_PATH_BYTES, "%.*s", (int)path.len, path.data);
 	SDL_ClearAudioStream(stream);
 	SDL_SetAudioStreamFrequencyRatio(stream, (float)rate / MIX_RATE * tone.pitch);
 	SDL_PutAudioStreamData(stream, mixed, (int)(frames * 2 * sizeof(float)));
