@@ -52,6 +52,7 @@ Draw :: struct {
 	unlit:   bool,  // base color only, no scene lights
 	double_sided: bool,  // false: back faces culled
 	reflection: Reflection,
+	texture_scale, texture_offset: [2]f32,  // the base color texture read at uv * scale + offset; scale 0 is 1
 }
 
 // How a blended draw meets what is behind: source x its colour, operation, destination x what is behind. The
@@ -88,6 +89,7 @@ Draw_Block :: struct {
 	reflection_orientation: [16]f32,
 	joint_base: u32,
 	_: [3]u32,
+	texture_place: [4]f32,  // xy scale, zw offset
 }
 
 // scene.frag's Material block.
@@ -447,7 +449,8 @@ upload_fx :: proc(gpu: ^Gpu, command: ^sdl.GPUCommandBuffer, vertices: []Fx_Vert
 
 @(private = "file")
 draw_one :: proc(command: ^sdl.GPUCommandBuffer, pass: ^sdl.GPURenderPass, gpu: ^Gpu, draw: Draw, joint_base: u32) {
-	block := Draw_Block{reflection_orientation = draw.reflection.orientation, joint_base = joint_base}
+	scale := draw.texture_scale == 0 ? 1 : draw.texture_scale
+	block := Draw_Block{reflection_orientation = draw.reflection.orientation, joint_base = joint_base, texture_place = {scale.x, scale.y, draw.texture_offset.x, draw.texture_offset.y}}
 	reflection: f32 = draw.reflection.texture == nil ? 0 : draw.reflection.masked ? 2 : 1
 	material := Material{tint = draw.tint, cutoff = draw.cutoff, scenery = draw.scenery ? 1 : 0, unlit = draw.unlit ? 1 : 0, blend = draw.blend ? 1 : 0, reflection = reflection, keep_below = draw.keep_below}
 	sdl.PushGPUVertexUniformData(command, 1, &block, size_of(block))

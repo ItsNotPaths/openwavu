@@ -30,6 +30,7 @@ Model_Node :: struct {
 	bone:     int,  // its joint in the first skin, which a scene node's bones pose; -1: none
 	draw_order: int,  // extras draw_order: for its subtree, 0 for none
 	sort_bias: f32,   // extras sort_bias: metres its blended draws sort nearer the camera, this node only
+	texture_animation: gltf.Texture_Animation,  // extras texture_animation: its meshes' moving base color
 }
 
 Primitive :: struct {
@@ -43,6 +44,7 @@ Primitive :: struct {
 	unlit:   bool,             // KHR_materials_unlit: base color only, no scene lights
 	double_sided: bool,        // false: back faces culled
 	reflection: Reflection,    // extras reflection = {texture, orientation, masked}
+	still_base: bool,          // extras still_base: the node's texture animation leaves the base color still
 }
 
 Model_Skin :: struct {
@@ -114,7 +116,7 @@ model_fill :: proc(gpu: ^Gpu, upload: Upload, assets: ^Assets, model: ^Model, fi
 			skin = file_node.skin != nil ? int(cgltf.skin_index(file, file_node.skin)) : -1,
 			bone = -1,
 		}
-		model.nodes[index].draw_order, model.nodes[index].sort_bias = sort_extras(file_node.extras)
+		node_extras(&model.nodes[index], file_node.extras)
 		cgltf.node_transform_local(&file_node, cast([^]f32)&model.nodes[index].local)
 	}
 	scene := file.scene
@@ -186,7 +188,7 @@ texture_of :: proc(gpu: ^Gpu, upload: Upload, assets: ^Assets, file: ^cgltf.data
 	return asset_texture(gpu, upload, assets, path)
 }
 
-// What a material's extras add: a reflection.
+// What a material's extras add: a reflection, a still base color.
 @(private = "file")
 Material_Extras :: struct {
 	reflection: Maybe(struct {
@@ -194,6 +196,7 @@ Material_Extras :: struct {
 		orientation: [16]f32,
 		masked:      bool,
 	}),
+	still_base: bool,
 }
 
 @(private = "file")
@@ -204,10 +207,10 @@ material_extras :: proc(extras: cgltf.extras_t) -> (read: Material_Extras) {
 }
 
 @(private = "file")
-sort_extras :: proc(extras: cgltf.extras_t) -> (draw_order: int, sort_bias: f32) {
-	read: struct {draw_order: int, sort_bias: f32}
+node_extras :: proc(node: ^Model_Node, extras: cgltf.extras_t) {
+	read: struct {draw_order: int, sort_bias: f32, texture_animation: gltf.Texture_Animation}
 	if extras.data == nil || json.unmarshal_string(string(cstring(extras.data)), &read, allocator = context.temp_allocator) != nil do return
-	return read.draw_order, read.sort_bias
+	node.draw_order, node.sort_bias, node.texture_animation = read.draw_order, read.sort_bias, read.texture_animation
 }
 
 // A material extension's JSON into out; false when the material has none.
@@ -265,6 +268,7 @@ primitive_upload :: proc(gpu: ^Gpu, upload: Upload, assets: ^Assets, file: ^cglt
 		if reflection, has := extras.reflection.?; has && reflection.texture >= 0 && reflection.texture < len(file.textures) {
 			out.reflection = {texture_of(gpu, upload, assets, file, &file.textures[reflection.texture], path), reflection.orientation, reflection.masked}
 		}
+		out.still_base = extras.still_base
 		out.unlit = bool(material.unlit)
 		out.double_sided = bool(material.double_sided)
 		keep: gltf.Keep_Below

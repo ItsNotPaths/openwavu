@@ -14,6 +14,7 @@ layout(std140, set = 1, binding = 0) uniform Frame { mat4 view_projection; vec4 
 layout(std140, set = 1, binding = 1) uniform Draw {
     mat4 reflection_orientation;  // TK5 NU_mEnvMap, its rows as columns
     uint joint_base;
+    vec4 texture_place;  // the base color at uv * xy + zw: a moving texture's place
 };
 
 layout(location = 0) out vec3 world_position;
@@ -35,7 +36,7 @@ void main() {
     vec4 world = skin * vec4(position, 1.0);
     world_position = world.xyz;
     world_normal = mat3(skin) * normal;
-    texture_uv = uv;
+    texture_uv = uv * texture_place.xy + texture_place.zw;
     color = vertex_color;
     reflection_uv = sphere_map(world.xyz);
     gl_Position = view_projection * world;

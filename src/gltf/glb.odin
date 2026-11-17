@@ -156,6 +156,17 @@ set_blend :: proc(g: ^Gltf, material: ^Material, blend: Blend) {
 	material.extensions = extensions
 	if !slice.contains(g.extensionsUsed[:], BLEND_EXTENSION) do append(&g.extensionsUsed, BLEND_EXTENSION)
 }
+// A node's moving texture, its extras texture_animation: the base color texture slides by scroll (texture repeats
+// per second) or steps through a grid of cells, left to right then down. Its clock is the scene node's clip time. A
+// material with extras still_base keeps its base color texture still.
+Texture_Animation :: struct {
+	scroll:        [2]f32,
+	columns, rows: int,  // 0: no cells
+	frames:        int,
+	frame_seconds: f32,
+	start:         int,  // the cell at time 0
+}
+
 Texture_Info :: struct {index: int}
 // source: a PNG or JPEG image; a DDS one comes through MSFT_texture_dds.
 Texture :: struct {

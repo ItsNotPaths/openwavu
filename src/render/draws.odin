@@ -4,6 +4,7 @@ package render
 
 import "core:math/linalg"
 import "core:strings"
+import "../gltf"
 
 // Every shown glb node's meshes; models load on first use. Lives in allocator.
 // (hole render-quad :tags (render look)) image assets and pack texture quads are not drawn, and billboard nodes do not face the camera.
@@ -44,10 +45,10 @@ node_draws :: proc(draws: ^[dynamic]Draw, model: ^Model, node: ^Node, left_out: 
 	if swings != nil do swing(swings, node, model, node.bones, placed)
 	shared := Draw{tint = node.material.tint == 0 ? 1 : node.material.tint, scenery = node.class == .Scenery}
 	if node.part > 0 {
-		subtree_draws(draws, model, placed, int(node.part) - 1, left_out, shared, allocator)
+		subtree_draws(draws, model, placed, int(node.part) - 1, left_out, shared, node.clip_time, allocator)
 		return
 	}
-	for root in model.roots do subtree_draws(draws, model, placed, root, left_out, shared, allocator)
+	for root in model.roots do subtree_draws(draws, model, placed, root, left_out, shared, node.clip_time, allocator)
 }
 
 // Per glb node, placed by place: its rest pose under its parent, or the bone the scene gives its joint. A bone with a
@@ -72,24 +73,37 @@ transform_matrix :: proc(transform: Transform) -> matrix[4, 4]f32 {
 	return linalg.matrix4_from_trs_f32(transform.position, transform.rotation, transform.scale)
 }
 
-// shared: the node's fields of every draw (tint, scenery).
+// shared: the node's fields of every draw (tint, scenery). seconds: the scene node's clip time, the texture animations' clock.
 @(private = "file")
-subtree_draws :: proc(draws: ^[dynamic]Draw, model: ^Model, world: []matrix[4, 4]f32, index: int, left_out: []bool, shared: Draw, allocator := context.temp_allocator) {
+subtree_draws :: proc(draws: ^[dynamic]Draw, model: ^Model, world: []matrix[4, 4]f32, index: int, left_out: []bool, shared: Draw, seconds: f32, allocator := context.temp_allocator) {
 	if left_out != nil && left_out[index] do return
 	model_node := model.nodes[index]
 	shared := shared
 	if model_node.draw_order != 0 do shared.draw_order = model_node.draw_order
 	if model_node.mesh >= 0 {
 		joints := mesh_joints(model, world, index, allocator)
+		scale, offset := texture_place(model_node.texture_animation, seconds)
 		for primitive in model.meshes[model_node.mesh] {
 			draw := shared
 			draw.mesh, draw.joints, draw.texture = primitive.mesh, joints, primitive.texture
 			draw.cutoff, draw.keep_below, draw.blend, draw.blend_state, draw.unlit, draw.reflection = primitive.cutoff, primitive.keep_below, primitive.blend, primitive.blend_state, primitive.unlit, primitive.reflection
 			draw.double_sided, draw.sort_bias = primitive.double_sided, model_node.sort_bias
+			if !primitive.still_base do draw.texture_scale, draw.texture_offset = scale, offset
 			append(draws, draw)
 		}
 	}
-	for child in model_node.children do subtree_draws(draws, model, world, child, left_out, shared, allocator)
+	for child in model_node.children do subtree_draws(draws, model, world, child, left_out, shared, seconds, allocator)
+}
+
+// Where the base color texture sits at seconds: uv * scale + offset. Cells step left to right, then down.
+texture_place :: proc(animation: gltf.Texture_Animation, seconds: f32) -> (scale, offset: [2]f32) {
+	if animation.columns > 0 && animation.rows > 0 && animation.frames > 0 && animation.frame_seconds > 0 {
+		cell := (animation.start + int(seconds / animation.frame_seconds)) % animation.frames
+		scale = {1 / f32(animation.columns), 1 / f32(animation.rows)}
+		return scale, [2]f32{f32(cell % animation.columns), f32(cell / animation.columns)} * scale
+	}
+	moved := animation.scroll * seconds
+	return 1, moved - linalg.floor(moved)
 }
 
 // A mesh's joints to world: its own node for one with no skin; for a skinned one, as glTF says, its skin's joints
