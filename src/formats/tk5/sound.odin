@@ -41,6 +41,7 @@ Sound_Record :: struct {
 	volume:                  f32,  // dB
 	pitch:                   int,  // cents
 	pan:                     f32,  // degrees
+	output_bus:              int,  // TK6's mix bus
 	rate:                    int,  // PS ADPCM only
 }
 
@@ -65,6 +66,7 @@ read_sound_pack :: proc(pack: []byte, allocator := context.allocator) -> (record
 			volume      = be_f32(pack, at + 0x34),
 			pitch       = int(be_i32(pack, at + 0x3c)),
 			pan         = be_f32(pack, at + 0x40),
+			output_bus  = int(be_i32(pack, at + 0x60)),
 			rate        = int(be_u32(pack, at + 0xbc)),
 		}
 	}

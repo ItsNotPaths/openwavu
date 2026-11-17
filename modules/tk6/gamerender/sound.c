@@ -69,6 +69,7 @@ static OwSoundChannel voices[T6_FIGHTER_COUNT], effects, announcer;
 static OwMusic music;
 static char music_file[PATH_BYTES];
 static int64_t music_loop_start, music_loop_length;
+static float music_volume;  // a gain
 static float wins_in = -1;  // seconds until "wins"; below 0: none
 static const T6View *playing;  // the view whose cues play
 
@@ -137,13 +138,14 @@ static void load_speaker(sqlite3 *db, Speaker *speaker, int voice) {
 }
 
 static void load_music(sqlite3 *db, const char *stage) {
-    sqlite3_stmt *rows = query(db, "SELECT music.file, music.loop_start, music.loop_length FROM stage JOIN music ON music.id = stage.music WHERE stage.id = ?1");
+    sqlite3_stmt *rows = query(db, "SELECT music.file, music.loop_start, music.loop_length, music.volume FROM stage JOIN music ON music.id = stage.music WHERE stage.id = ?1");
     if (!rows) return;
     sqlite3_bind_text(rows, 1, stage, -1, SQLITE_STATIC);
     if (sqlite3_step(rows) == SQLITE_ROW) {
         copy_text(music_file, sizeof music_file, sqlite3_column_text(rows, 0));
         music_loop_start = sqlite3_column_int64(rows, 1);
         music_loop_length = sqlite3_column_int64(rows, 2);
+        music_volume = tone_of(sqlite3_column_double(rows, 3), 0, 0).volume;
     }
     sqlite3_finalize(rows);
 }
@@ -270,7 +272,7 @@ static void announce(const T6Cue *cue) {
 
 static void music_cue(const T6Cue *cue) {
     if (cue->id == T6_MUSIC_START && music_file[0]) {
-        ow_music_start(&music, (OwStr){(uint32_t)strlen(music_file), music_file}, (uint64_t)music_loop_start, (uint64_t)music_loop_length);
+        ow_music_start(&music, (OwStr){(uint32_t)strlen(music_file), music_file}, music_volume, (uint64_t)music_loop_start, (uint64_t)music_loop_length);
     }
     if (cue->id == T6_MUSIC_FADE) ow_music_fade(&music, MUSIC_FADE_SECONDS);
 }

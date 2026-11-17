@@ -8,6 +8,8 @@ import tk5 "../tk5"
 
 SOUND_EFFECTS_PAC :: 2021  // se_*.nub
 MUSIC_PAC :: 148112        // rm_*.nub in stereo; 148114 holds 5.1 copies of the menu and stage music
+SOUND_CONFIG_PAC :: 2023   // config.bin: the mix buses
+MIX_BUSES :: 0x40
 PAC_HEADER_SIZE :: 0x10
 @(rodata) PAC_KEY := [4]u8{0xff, 0xf0, 0x00, 0xff}  // the directory is XOR'd with it by byte position
 
@@ -42,6 +44,14 @@ Voice_Row :: struct {
 	kinds:         int,
 }
 
+// nuSound2's mix (tk6decomp docs/data.md "Mix buses"): a sound plays at its record volume + the levels of its bus
+// and each bus it outputs to, down to bus 0, - headroom. All dB.
+Mix_Buses :: struct {
+	output:   [MIX_BUSES]int,  // -1: none
+	level:    [MIX_BUSES]f32,
+	headroom: f32,
+}
+
 Sound_Tables :: struct {
 	banks:  []Sound_Bank,
 	names:  map[int]string,  // sound number -> record name
@@ -67,6 +77,33 @@ read_pac_directory :: proc(game: Game_Files, file: int, allocator := context.all
 		at += 8
 	}
 	return entries, true
+}
+
+read_mix_buses :: proc(game: Game_Files) -> (buses: Mix_Buses, ok: bool) {
+	CONFIG_MAGIC :: "nusc"
+	HEADROOM_AT :: 0x50
+	BUS_ROWS_AT :: 0x70
+	BUS_ROW_SIZE :: 0x10  // i32 output bus, f32 level, 2 words unused
+	entries := read_pac_directory(game, SOUND_CONFIG_PAC, context.temp_allocator) or_return
+	for entry in entries {
+		if entry.name != "config.bin" do continue
+		config := read_file(game, SOUND_CONFIG_PAC, entry.size, context.temp_allocator, from = entry.offset) or_return
+		if len(config) < BUS_ROWS_AT + MIX_BUSES * BUS_ROW_SIZE || string(config[:4]) != CONFIG_MAGIC do return
+		buses.headroom = tk5.be_f32(config, HEADROOM_AT)
+		for bus in 0 ..< MIX_BUSES {
+			buses.output[bus] = int(tk5.be_i32(config, BUS_ROWS_AT + bus * BUS_ROW_SIZE))
+			buses.level[bus] = tk5.be_f32(config, BUS_ROWS_AT + bus * BUS_ROW_SIZE + 4)
+		}
+		return buses, true
+	}
+	return
+}
+
+// The dB a record of volume `volume` on bus `bus` plays at.
+mixed_volume :: proc(buses: Mix_Buses, volume: f32, bus: int) -> f32 {
+	total := volume - buses.headroom
+	for at, steps := bus, 0; at >= 0 && at < MIX_BUSES && steps < MIX_BUSES; at, steps = buses.output[at], steps + 1 do total += buses.level[at]
+	return total
 }
 
 read_sound_tables :: proc(elf: []byte, allocator := context.allocator) -> (tables: Sound_Tables, ok: bool) {

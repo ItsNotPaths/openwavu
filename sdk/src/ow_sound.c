@@ -148,7 +148,7 @@ static drflac_bool32 music_tell(void *user, drflac_int64 *cursor) {
 	return DRFLAC_TRUE;
 }
 
-bool ow_music_start(OwMusic *music, OwStr path, uint64_t loop_start, uint64_t loop_length) {
+bool ow_music_start(OwMusic *music, OwStr path, float volume, uint64_t loop_start, uint64_t loop_length) {
 	ow_music_stop(music);
 	if (path.len > OW_MUSIC_PATH_BYTES) return false;
 	memcpy(music->path, path.data, path.len);
@@ -164,7 +164,8 @@ bool ow_music_start(OwMusic *music, OwStr path, uint64_t loop_start, uint64_t lo
 	music->decoder = decoder;
 	music->loop_start = loop_start;
 	music->loop_end = loop_length > 0 ? loop_start + loop_length : 0;
-	music->gain = 1;
+	music->gain = volume;
+	SDL_SetAudioStreamGain(music->stream, volume);
 	return true;
 }
 

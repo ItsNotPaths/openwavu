@@ -117,6 +117,7 @@ CREATE TABLE sound (
 CREATE TABLE music (  -- id: the game's track number
 	id          TEXT PRIMARY KEY,
 	file        TEXT NOT NULL,
+	volume      REAL NOT NULL,  -- dB
 	loop_start  INTEGER,
 	loop_length INTEGER
 );

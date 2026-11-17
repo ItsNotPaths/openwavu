@@ -26,6 +26,9 @@ import_sounds :: proc(im: ^Import, elf: []byte) -> (stage_music: map[int]string)
 	defer delete(banks)
 	for bank in tables.banks do banks[bank.name] = bank
 
+	buses, mixed := tk6.read_mix_buses(im.game)
+	if !mixed do fail(im, "the sound mix (config.bin) did not read")
+
 	stage_music = make(map[int]string)
 	for pac in ([]int{tk6.SOUND_EFFECTS_PAC, tk6.MUSIC_PAC}) {
 		entries, listed := tk6.read_pac_directory(im.game, pac)
@@ -42,12 +45,12 @@ import_sounds :: proc(im: ^Import, elf: []byte) -> (stage_music: map[int]string)
 			if bank.kind == tk6.BANK_STAGE_MUSIC {
 				if stage_id(bank.owner) == "" do continue
 				music := strings.trim_prefix(game_name, "rm_")
-				if write_music(im, pac, entry, music) do stage_music[bank.owner] = strings.clone(music)
+				if write_music(im, pac, entry, music, buses) do stage_music[bank.owner] = strings.clone(music)
 				continue
 			}
 			name := bank_name(bank)
 			if name == "" do continue
-			write_sound_bank(im, pac, entry, name, bank.record_names, &numbers)
+			write_sound_bank(im, pac, entry, name, bank.record_names, &numbers, buses)
 		}
 	}
 
@@ -96,7 +99,7 @@ read_nub :: proc(im: ^Import, pac: int, entry: tk6.Pac_Entry) -> (records: []tk5
 }
 
 // Records on one sample share its file, named by the first one. A sound number goes to the first record of its name.
-write_sound_bank :: proc(im: ^Import, pac: int, entry: tk6.Pac_Entry, bank: string, record_names: []string, numbers: ^map[string]int) {
+write_sound_bank :: proc(im: ^Import, pac: int, entry: tk6.Pac_Entry, bank: string, record_names: []string, numbers: ^map[string]int, buses: tk6.Mix_Buses) {
 	records, read := read_nub(im, pac, entry)
 	if !read {
 		fail(im, "sound bank %s did not read", bank)
@@ -119,7 +122,8 @@ write_sound_bank :: proc(im: ^Import, pac: int, entry: tk6.Pac_Entry, bank: stri
 			files[record.data_offset] = file
 		}
 		loop_start, loop_length := tk5_importer.sound_loop(record)
-		db.insert(&im.w, "sound", bank, i64(record.index), file, f64(record.volume), i64(record.pitch), f64(record.pan), loop_start, loop_length)
+		volume := tk6.mixed_volume(buses, record.volume, record.output_bus)
+		db.insert(&im.w, "sound", bank, i64(record.index), file, f64(volume), i64(record.pitch), f64(record.pan), loop_start, loop_length)
 		if record.index >= len(record_names) || record_names[record.index] == "" do continue  // shared/Btl_ap 19 has no plain text name
 		name := record_names[record.index]
 		number: db.Value = db.Null{}
@@ -131,7 +135,7 @@ write_sound_bank :: proc(im: ^Import, pac: int, entry: tk6.Pac_Entry, bank: stri
 	}
 }
 
-write_music :: proc(im: ^Import, pac: int, entry: tk6.Pac_Entry, music: string) -> bool {
+write_music :: proc(im: ^Import, pac: int, entry: tk6.Pac_Entry, music: string, buses: tk6.Mix_Buses) -> bool {
 	records, read := read_nub(im, pac, entry)
 	if !read || len(records) != 1 {
 		fail(im, "music %s did not read", music)
@@ -143,6 +147,7 @@ write_music :: proc(im: ^Import, pac: int, entry: tk6.Pac_Entry, music: string) 
 		return false
 	}
 	loop_start, loop_length := tk5_importer.sound_loop(records[0])
-	db.insert(&im.w, "music", music, file, loop_start, loop_length)
+	volume := tk6.mixed_volume(buses, records[0].volume, records[0].output_bus)
+	db.insert(&im.w, "music", music, file, f64(volume), loop_start, loop_length)
 	return true
 }

@@ -687,7 +687,7 @@ import_music :: proc(im: ^Import) -> (stage_tracks: [formats.STAGE_COUNT]int) {
 			written[entry] = track
 		}
 		loop_start, loop_length := sound_loop(records[0])
-		db.insert(&im.w, "music", fmt.tprintf("%d", track), fmt.tprintf("music/%d.flac", first), loop_start, loop_length)
+		db.insert(&im.w, "music", fmt.tprintf("%d", track), fmt.tprintf("music/%d.flac", first), 0.0, loop_start, loop_length)
 	}
 	tracks, read_tracks := formats.read_stage_music(im.game.eboot, im.game.build, context.temp_allocator)
 	if !read_tracks do fail(im, "stage music did not read")

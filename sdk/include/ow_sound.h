@@ -52,8 +52,8 @@ typedef struct {
 	float gain, fade;               // fade: gain lost per second
 } OwMusic;
 
-// Starts a track in place of the current one. loop_length 0: plays once.
-bool ow_music_start(OwMusic *music, OwStr path, uint64_t loop_start, uint64_t loop_length);
+// Starts a track in place of the current one. volume: a gain, 1 = as recorded. loop_length 0: plays once.
+bool ow_music_start(OwMusic *music, OwStr path, float volume, uint64_t loop_start, uint64_t loop_length);
 // Keeps the stream fed and the fade going; call every frame.
 void ow_music_step(OwMusic *music, float seconds);
 // Fades out over seconds, then stops.
