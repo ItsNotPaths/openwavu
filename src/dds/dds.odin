@@ -1,4 +1,5 @@
-// DDS textures, one mip: DXT blocks as stored, or 32-bit pixels. The importer writes them, the renderer reads them.
+// DDS textures, one mip: DXT blocks as stored, or 32-bit pixels; a cube map holds its six faces in DDS order (+x, -x,
+// +y, -y, +z, -z). The importer writes them, the renderer reads them.
 package dds
 
 import "core:encoding/endian"
@@ -25,13 +26,18 @@ MAX_SIDE :: 16384
 @(private = "file") BLUE_MASK :: 96
 @(private = "file") ALPHA_MASK :: 100
 @(private = "file") CAPS :: 104
+@(private = "file") CUBE_CAPS :: 108
 @(private = "file") FOUR_CC_FLAG :: 0x4
+@(private = "file") COMPLEX :: 0x8
+@(private = "file") ALL_FACES :: 0xfe00  // cube map, then each of the six faces
+CUBE_FACES :: 6
 
 Image :: struct {
 	format:        Format,
 	width, height: int,
 	data:          []byte,  // the top mip, in place
 	bgra:          bool,    // RGBA8 with red and blue swapped
+	faces:         int,     // 1, or CUBE_FACES for a cube map
 }
 
 mip_size :: proc(format: Format, width, height: int) -> int {
@@ -44,8 +50,8 @@ mip_size :: proc(format: Format, width, height: int) -> int {
 	return 0
 }
 
-encode :: proc(format: Format, width, height: int, data: []byte, allocator := context.allocator) -> []byte {
-	size := mip_size(format, width, height)
+encode :: proc(format: Format, width, height: int, data: []byte, allocator := context.allocator, faces := 1) -> []byte {
+	size := faces * mip_size(format, width, height)
 	out := make([]byte, HEADER_SIZE + size, allocator)
 	put :: proc(out: []byte, offset: int, v: u32) {endian.put_u32(out[4 + offset:], .Little, v)}
 	copy(out, "DDS ")
@@ -53,7 +59,7 @@ encode :: proc(format: Format, width, height: int, data: []byte, allocator := co
 	put(out, FLAGS, format == .RGBA8 ? 0x100f : 0x81007)  // caps, height, width, pixel format; pitch or linear size
 	put(out, HEIGHT, u32(height))
 	put(out, WIDTH, u32(width))
-	put(out, PITCH, format == .RGBA8 ? u32(width * 4) : u32(size))
+	put(out, PITCH, format == .RGBA8 ? u32(width * 4) : u32(mip_size(format, width, height)))
 	put(out, MIPS, 1)
 	put(out, PIXEL_FORMAT_SIZE, 32)
 	switch format {
@@ -68,12 +74,13 @@ encode :: proc(format: Format, width, height: int, data: []byte, allocator := co
 		put(out, BLUE_MASK, 0x00ff0000)
 		put(out, ALPHA_MASK, 0xff000000)
 	}
-	put(out, CAPS, 0x1000)  // texture
+	put(out, CAPS, faces == CUBE_FACES ? 0x1000 | COMPLEX : 0x1000)  // texture
+	if faces == CUBE_FACES do put(out, CUBE_CAPS, ALL_FACES)
 	copy(out[HEADER_SIZE:], data[:size])
 	return out
 }
 
-// The top mip of DXT1, DXT3 or DXT5 blocks, or 32-bit RGBA or BGRA pixels.
+// The top mip of DXT1, DXT3 or DXT5 blocks, or 32-bit RGBA or BGRA pixels; of each face for a cube map.
 read :: proc(data: []byte) -> (image: Image, ok: bool) {
 	if len(data) < HEADER_SIZE || string(data[:4]) != "DDS " do return
 	field :: proc(data: []byte, offset: int) -> int {
@@ -95,7 +102,8 @@ read :: proc(data: []byte) -> (image: Image, ok: bool) {
 		if field(data, PIXEL_BITS) != 32 || !(rgba || bgra) do return
 		image.format, image.bgra = .RGBA8, bgra
 	}
-	size := mip_size(image.format, image.width, image.height)
+	image.faces = field(data, CUBE_CAPS) & ALL_FACES == ALL_FACES ? CUBE_FACES : 1
+	size := image.faces * mip_size(image.format, image.width, image.height)
 	if len(data) - HEADER_SIZE < size do return
 	image.data = data[HEADER_SIZE:][:size]
 	return image, true
