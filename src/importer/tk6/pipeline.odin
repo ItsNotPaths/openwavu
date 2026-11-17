@@ -260,12 +260,12 @@ write_part :: proc(im: ^Import, owner, part, slot, skeleton_part: string, file: 
 		sets := tk6.sections(sections[tk6.MODEL_TEXTURE_SETS], context.temp_allocator) or_else nil
 		if texture_set < len(sets) do append(&texture_sections, sets[texture_set])
 	}
-	textures := make(tk5_convert.Textures, context.temp_allocator)
+	textures := make(tk6_convert.Textures, context.temp_allocator)
 	for section in texture_sections {
-		list := tk5.read_ntp3(section, context.temp_allocator) or_continue
+		list := tk6.read_ntp3(section, context.temp_allocator) or_continue
 		for texture in list do if texture.hash not_in textures do textures[texture.hash] = texture
 	}
-	meshes := tk5.read_ndp3(sections[tk6.MODEL_MESHES], context.temp_allocator, tk6.MATERIAL_SLOTS) or_return
+	meshes := tk6.read_ndp3(sections[tk6.MODEL_MESHES], context.temp_allocator, tk6.MATERIAL_SLOTS) or_return
 	skeleton := tk6_convert.glb_skeleton(bone, meshes, context.temp_allocator)
 	make_dir(join(im.root, "parts", owner)) or_return
 	glb := fmt.tprintf("parts/%s/%s.glb", owner, part)
@@ -283,8 +283,8 @@ import_stage :: proc(im: ^Import, stage: tk6.Stage, music: db.Value) {
 		fail(im, "stage %s: collision did not read", stage.id)
 		return
 	}
-	textures := make(tk5_convert.Textures, context.temp_allocator)
-	meshes: [dynamic]tk5.Mesh
+	textures := make(tk6_convert.Textures, context.temp_allocator)
+	meshes: [dynamic]tk6.Mesh
 	matrices: [dynamic]Maybe([16]f32)
 	layers: [dynamic]int
 	animations: [dynamic]gltf.Texture_Animation
@@ -337,7 +337,7 @@ lower_stage :: proc(matrices: []Maybe([16]f32), collision: ^tk6.Stage_Collision)
 }
 
 // Each new hash of owner as a texture row. Returns the file of every hash, written now or before.
-write_textures :: proc(im: ^Import, owner: string, textures: tk5_convert.Textures) -> (files: tk5_convert.Texture_Files) {
+write_textures :: proc(im: ^Import, owner: string, textures: tk6_convert.Textures) -> (files: tk5_convert.Texture_Files) {
 	files = make(tk5_convert.Texture_Files, context.temp_allocator)
 	if !make_dir(join(im.root, "textures", owner)) {
 		fail(im, "cannot create textures/%s", owner)
@@ -349,7 +349,7 @@ write_textures :: proc(im: ^Import, owner: string, textures: tk5_convert.Texture
 		file := fmt.tprintf("textures/%s/%08x.dds", owner, hash)
 		key := fmt.tprintf("%s/%08x", owner, hash)
 		if key not_in im.textures {
-			dds, converted := tk5_convert.texture_dds(textures[hash], context.temp_allocator)
+			dds, converted := tk6_convert.texture_dds(textures[hash], context.temp_allocator)
 			if !converted || os.write_entire_file(join(im.root, file), dds) != nil {
 				fail(im, "texture %s did not convert", key)
 				continue

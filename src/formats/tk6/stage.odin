@@ -54,10 +54,10 @@ Texture_Animation :: struct {
 }
 
 Stage_Layer :: struct {
-	meshes:     []tk5.Mesh,
+	meshes:     []Mesh,
 	matrices:   []Maybe([16]f32),  // per mesh, row vectors, mm; nil: the mesh is in world space
 	animations: []Texture_Animation,  // per mesh, its node's
-	textures:   []tk5.Texture,
+	textures:   []Texture,
 }
 
 // A layer's meshes. A mesh object's single_bind is a node of its element, counted past a root without a render record
@@ -77,17 +77,17 @@ read_stage_layer :: proc(game: Game_Files, stage: Stage, layer: int, allocator :
 	mesh_file := read_file(game, first, allocator = context.temp_allocator) or_return
 	node_file := read_file(game, first + 2, allocator = context.temp_allocator) or_return
 	if texture_file, has_textures := read_file(game, first + 1, allocator = context.temp_allocator); has_textures {
-		out.textures = tk5.read_ntp3(texture_file) or_return
+		out.textures = read_ntp3(texture_file) or_return
 	}
 	elements, element_of, tiles := node_elements(node_file) or_return
 
-	meshes := make([dynamic]tk5.Mesh)
+	meshes := make([dynamic]Mesh)
 	matrices := make([dynamic]Maybe([16]f32))
 	animations := make([dynamic]Texture_Animation)
 	objects := nested(mesh_file, 2) or_return
-	groups := make([][]tk5.Mesh, len(objects), context.temp_allocator)
+	groups := make([][]Mesh, len(objects), context.temp_allocator)
 	for object, number in objects {
-		groups[number] = tk5.read_ndp3(object, material_slots = MATERIAL_SLOTS) or_return
+		groups[number] = read_ndp3(object, material_slots = MATERIAL_SLOTS) or_return
 		for mesh in groups[number] do if element, named := element_of[mesh.name]; named && mesh.name == elements[element].root_name do elements[element].first_bind = 0
 	}
 	current := -1

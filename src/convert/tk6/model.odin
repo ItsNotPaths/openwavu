@@ -11,6 +11,7 @@ import "core:strconv"
 import "core:strings"
 import "../../gltf"
 import formats "../../formats/tk5"
+import tk6 "../../formats/tk6"
 import tk5_convert "../tk5"
 
 MM :: 1000.0  // file millimetres per glTF metre
@@ -20,7 +21,7 @@ BODY_BONES :: 23  // animated by the 23 channels; the rest are helpers
 // layers: per mesh of a stage, or nil; glb node k is then the root of layer k, the meshes its children, with
 // layer_orders[k] as its extras draw_order. animations: per mesh, its node's extras texture_animation, or nil.
 // Mesh k is glb node first_mesh_node + k.
-write_model :: proc(root, file: string, meshes: []formats.Mesh, textures: tk5_convert.Texture_Files, blends: []gltf.Blend, skeleton: Maybe(formats.Skeleton), matrices: []Maybe([16]f32) = nil, layers: []int = nil, layer_orders: []int = nil, mop: formats.Mop = {}, animations: []gltf.Texture_Animation = nil) -> (first_mesh_node: int, ok: bool) {
+write_model :: proc(root, file: string, meshes: []tk6.Mesh, textures: tk5_convert.Texture_Files, blends: []gltf.Blend, skeleton: Maybe(formats.Skeleton), matrices: []Maybe([16]f32) = nil, layers: []int = nil, layer_orders: []int = nil, mop: formats.Mop = {}, animations: []gltf.Texture_Animation = nil) -> (first_mesh_node: int, ok: bool) {
 	context.allocator = context.temp_allocator
 	g: gltf.Gltf
 	scene: gltf.Scene
@@ -47,6 +48,8 @@ write_model :: proc(root, file: string, meshes: []formats.Mesh, textures: tk5_co
 			prim.attributes["POSITION"] = gltf.add_accessor(&g, metres(p.positions), "VEC3", gltf.ARRAY_BUFFER, with_bounds = true)
 			if p.normals != nil do prim.attributes["NORMAL"] = gltf.add_accessor(&g, unit(p.normals), "VEC3", gltf.ARRAY_BUFFER)
 			if p.uvs != nil do prim.attributes["TEXCOORD_0"] = gltf.add_accessor(&g, finite(p.uvs), "VEC2", gltf.ARRAY_BUFFER)
+			if p.second_uvs != nil do prim.attributes["TEXCOORD_1"] = gltf.add_accessor(&g, finite(p.second_uvs), "VEC2", gltf.ARRAY_BUFFER)
+			if p.tangents != nil && p.normals != nil do prim.attributes["TANGENT"] = gltf.add_accessor(&g, unit_tangents(p.tangents), "VEC4", gltf.ARRAY_BUFFER)
 			// (hole part-vertex-color :tags (importer look) :sev polish) fighters' vertex colours are not drawn: their rgb is one constant per primitive (0 or 255) and only alpha varies, use unknown; kept as _TK5_COLOR.
 			if p.colors != nil && skin != nil do prim.attributes["_TK5_COLOR"] = gltf.add_accessor(&g, p.colors, "VEC4", gltf.ARRAY_BUFFER)
 			if p.colors != nil && skin == nil do prim.attributes["COLOR_0"] = gltf.add_accessor(&g, p.colors, "VEC4", gltf.ARRAY_BUFFER)  // 1.0 = neutral, up to 2
@@ -99,6 +102,55 @@ Material_Look :: struct {
 	double_sided: bool,  // cull_mode not GL_BACK, and not an opaque closed poly
 	reflection: Reflection,
 	still_base: bool,  // a node's texture animation moves another of its textures
+	water: Water,
+	wet_floor: Wet_Floor,
+	illumination: u32,  // texture hash; 0: none
+}
+
+// The baked light map shaders (0x10000205, 0x10004205, 0x10090205): texture 2 on UV1 times the color, no scene
+// lights (stage 00 programs, tk6decomp docs/data.md "Render records and water").
+@(private = "file")
+illumination :: proc(pass: tk6.Material) -> u32 {
+	BAKED_LIGHT :: 0x205
+	return pass.flags & 0xfff == BAKED_LIGHT && len(pass.textures) >= 2 ? pass.textures[1].hash : 0
+}
+
+// The water shaders' textures (0x12002a79, 0x10002a79: color, ripples, moving ripples, shine mask, cube on stages 03,
+// 08, 18, 19) and highlight (NUDef_SpecularColor, NUDef_CosinePower); tk6decomp docs/data.md "Render records and water".
+// (hole tk6-water-cube :tags (tk6 importer render look) :sev polish) water with four textures (stage 00) reflects a flat sky colour: the cube the game binds for it is not found.
+@(private = "file")
+Water :: struct {
+	ripples, moving_ripples, shine_mask, cube: u32,  // texture hashes; ripples 0: not water, cube 0: none
+	highlight_color: [3]f32,
+	highlight_power: f32,
+}
+
+// The stage 00 arena floor's shader (0x30216031): color, reflection mask, cube; tk6decomp docs/data.md "Planar floor
+// (stage 00)".
+// (hole tk6-floor-shade :tags (tk6 render look) :sev polish) the floor's fighter shadows and moving leaf light map (stage file +30 section 7) are not drawn.
+@(private = "file")
+Wet_Floor :: struct {
+	cube, reflection_mask: u32,  // texture hashes; cube 0: not a wet floor
+}
+
+@(private = "file")
+wet_floor :: proc(pass: tk6.Material) -> Wet_Floor {
+	WET_FLOOR :: 0x30216031
+	if pass.flags != WET_FLOOR || len(pass.textures) < 3 do return {}
+	return {cube = pass.textures[2].hash, reflection_mask = pass.textures[1].hash}
+}
+
+@(private = "file")
+water :: proc(pass: tk6.Material) -> (out: Water) {
+	WATER :: 0x2a79
+	if pass.flags & 0xffff != WATER || len(pass.textures) < 4 do return
+	out = {ripples = pass.textures[1].hash, moving_ripples = pass.textures[2].hash, shine_mask = pass.textures[3].hash}
+	if len(pass.textures) > 4 do out.cube = pass.textures[4].hash
+	for property in pass.properties {
+		if property.name == "NUDef_SpecularColor" && len(property.values) >= 3 do out.highlight_color = {property.values[0], property.values[1], property.values[2]}
+		if property.name == "NUDef_CosinePower" && len(property.values) >= 1 do out.highlight_power = property.values[0]
+	}
+	return
 }
 
 // A sphere map added onto the base texture, from the camera-to-vertex direction turned by NU_mEnvMap (no normals).
@@ -111,7 +163,7 @@ Reflection :: struct {
 }
 
 @(private = "file")
-reflection :: proc(pass: formats.Material) -> (out: Reflection, ok: bool) {
+reflection :: proc(pass: tk6.Material) -> (out: Reflection, ok: bool) {
 	REFLECT_ADDED :: 0x48131011  // acid_rain puddles
 	REFLECT_MASKED :: 0x48131003  // acid_rain wet floor
 	if pass.flags != REFLECT_ADDED && pass.flags != REFLECT_MASKED || len(pass.textures) < 2 do return
@@ -126,7 +178,7 @@ reflection :: proc(pass: formats.Material) -> (out: Reflection, ok: bool) {
 // A pass's alpha test from the GL compare function and ref_alpha: cutoff drops alpha below it (glTF MASK), keep_below
 // drops alpha at or above it (OW_materials_alpha_keep_below); 0 for neither.
 @(private = "file")
-alpha_test :: proc(pass: formats.Material) -> (cutoff, keep_below: f32) {
+alpha_test :: proc(pass: tk6.Material) -> (cutoff, keep_below: f32) {
 	GL_LESS :: 1  // GL compare functions, in GL's order from NEVER = 0
 	GL_LEQUAL :: 3
 	GL_GREATER :: 4
@@ -148,12 +200,15 @@ alpha_test :: proc(pass: formats.Material) -> (cutoff, keep_below: f32) {
 // (hole stage-reflection-variants :tags (importer render look) :sev polish) reflection shaders 0x48131103 (vertex colour also scales the sphere map) and 0x4813000f, 0x4813010f (four textures) are not decoded: they draw their first texture only.
 // (hole stage-white-models :tags (importer render look)) some distant stage models draw pure white; every stage material names a texture and every DDS passes dds.read, so the cause is elsewhere (the texture's content, UVs, or lighting).
 @(private = "file")
-material :: proc(g: ^gltf.Gltf, materials: ^Materials, passes: []formats.Material, unlit, closed: bool) -> int {
+material :: proc(g: ^gltf.Gltf, materials: ^Materials, passes: []tk6.Material, unlit, closed: bool) -> int {
 	GL_BACK :: 0x405
 	cutoff, keep_below := alpha_test(passes[0])
 	opaque_closed := closed && passes[0].dst_factor == 0
 	look := Material_Look{hash = len(passes[0].textures) > 0 ? passes[0].textures[0].hash : 0, cutoff = cutoff, keep_below = keep_below, blend_mode = passes[0].dst_factor, unlit = unlit, double_sided = passes[0].cull_mode != GL_BACK && !opaque_closed}
 	look.still_base = moves_other_texture(passes[0].flags)
+	look.water = water(passes[0])
+	look.wet_floor = wet_floor(passes[0])
+	look.illumination = illumination(passes[0])
 	reflects: bool
 	if look.reflection, reflects = reflection(passes[0]); reflects do look.hash = passes[0].textures[1].hash
 	if m, seen := materials.by_look[look]; seen do return m
@@ -181,6 +236,24 @@ material :: proc(g: ^gltf.Gltf, materials: ^Materials, passes: []formats.Materia
 	if look.unlit do gltf.set_unlit(g, &out)
 	if look.keep_below > 0 do gltf.set_keep_below(g, &out, look.keep_below)
 	if look.still_base do extras["still_base"] = json.Boolean(true)
+	texture :: proc(g: ^gltf.Gltf, materials: ^Materials, hash: u32) -> int {
+		file, has := materials.files[hash]
+		return has ? gltf.add_dds_texture(g, gltf.relative_uri(materials.glb, file)) : -1
+	}
+	if look.water.ripples != 0 {
+		extras["water"] = as_json(gltf.Water{
+			ripples = texture(g, materials, look.water.ripples),
+			moving_ripples = texture(g, materials, look.water.moving_ripples),
+			shine_mask = texture(g, materials, look.water.shine_mask),
+			cube = texture(g, materials, look.water.cube),
+			highlight_color = look.water.highlight_color,
+			highlight_power = look.water.highlight_power,
+		})
+	}
+	if look.illumination != 0 do extras["illumination"] = json.Integer(texture(g, materials, look.illumination))
+	if look.wet_floor.cube != 0 {
+		extras["wet_floor"] = as_json(gltf.Wet_Floor{cube = texture(g, materials, look.wet_floor.cube), reflection_mask = texture(g, materials, look.wet_floor.reflection_mask)})
+	}
 	pass_values := make(json.Array)
 	for p in passes do append(&pass_values, as_json(p))
 	extras["tk5_passes"] = pass_values
@@ -210,7 +283,7 @@ as_json :: proc(value: any) -> json.Value {
 // anyway, so skinning can not push its back faces through. A poly with a hole (an arm hole) stays double-sided: its
 // inside shows through the hole.
 @(private = "file")
-closed_polys :: proc(mesh: formats.Mesh) -> []bool {
+closed_polys :: proc(mesh: tk6.Mesh) -> []bool {
 	uses := make(map[[2][3]f32]int)
 	for p in mesh.polys do for triangle in p.triangles do for edge in triangle_edges(p, triangle) do uses[edge] += 1
 	closed := make([]bool, len(mesh.polys))
@@ -223,7 +296,7 @@ closed_polys :: proc(mesh: formats.Mesh) -> []bool {
 
 // Each edge's two corner positions in a fixed order, so both triangles on it give the same key.
 @(private = "file")
-triangle_edges :: proc(p: formats.Poly, triangle: [3]u16) -> (edges: [3][2][3]f32) {
+triangle_edges :: proc(p: tk6.Poly, triangle: [3]u16) -> (edges: [3][2][3]f32) {
 	for corner in 0 ..< 3 {
 		first, second := p.positions[triangle[corner]], p.positions[triangle[(corner + 1) % 3]]
 		if second.x < first.x || second.x == first.x && (second.y < first.y || second.y == first.y && second.z < first.z) do first, second = second, first
@@ -284,7 +357,7 @@ CLOTH_WEIGHT :: 0.15  // a vertex counts toward a joint's cloth from this weight
 // steps every joint about its own rest frame, a tree as well as a chain. The game's values are per tick on a 1 m
 // lever; the spring's are per second at its tail.
 @(private = "file")
-add_springs :: proc(g: ^gltf.Gltf, s: formats.Skeleton, meshes: []formats.Mesh, mop: formats.Mop) {
+add_springs :: proc(g: ^gltf.Gltf, s: formats.Skeleton, meshes: []tk6.Mesh, mop: formats.Mop) {
 	bones := len(s.bones)
 	if bones <= SWING_FIRST || len(s.list) < bones - SWING_FIRST do return
 	world := world_matrices(s)
@@ -353,7 +426,7 @@ ellipsoid_collider :: proc(shape: formats.Mop_Shape) -> gltf.Collider {
 
 // Per bone, how far along its +x axis the vertices weighted to it sit (weighted mean), file units; 0 for none.
 @(private = "file")
-cloth_reach :: proc(meshes: []formats.Mesh, world: []matrix[4, 4]f64) -> []f64 {
+cloth_reach :: proc(meshes: []tk6.Mesh, world: []matrix[4, 4]f64) -> []f64 {
 	along := make([]f64, len(world))
 	total := make([]f64, len(world))
 	inverse := make([]matrix[4, 4]f64, len(world))
@@ -433,6 +506,17 @@ normalized :: proc(w: [][4]f32) -> [][4]f32 {
 	return out
 }
 
+// glTF tangents: unit xyz, w the bitangent's side.
+@(private = "file")
+unit_tangents :: proc(tangents: [][4]f32) -> [][4]f32 {
+	out := make([][4]f32, len(tangents))
+	for tangent, i in tangents {
+		length := linalg.length(tangent.xyz)
+		out[i] = length > 1e-8 ? [4]f32{tangent.x / length, tangent.y / length, tangent.z / length, tangent.w} : {1, 0, 0, 1}
+	}
+	return out
+}
+
 // NaN -> 0. Some culling meshes store NaN UVs.
 @(private = "file")
 finite :: proc(uvs: [][2]f32) -> [][2]f32 {
@@ -443,7 +527,7 @@ finite :: proc(uvs: [][2]f32) -> [][2]f32 {
 
 // Highest joint index with a weight.
 @(private = "file")
-max_joint :: proc(meshes: []formats.Mesh) -> (top: int) {
+max_joint :: proc(meshes: []tk6.Mesh) -> (top: int) {
 	for m in meshes do for p in m.polys do for j, i in p.joints do for k in 0 ..< 4 {
 		if p.weights[i][k] != 0 do top = max(top, int(j[k]))
 	}

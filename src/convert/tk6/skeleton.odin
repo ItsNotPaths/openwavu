@@ -5,6 +5,7 @@ package tk6_convert
 
 import tk5_convert "../tk5"
 import tk5 "../../formats/tk5"
+import tk6 "../../formats/tk6"
 
 BODY_RECORDS :: 22
 HELPER_TIE_MARGIN :: 1  // mm; a helper halfway along a limb stays on its own bone
@@ -69,7 +70,7 @@ mapped_parent :: proc(bone: tk5.Skeleton, record: int) -> (slot: i8, translation
 
 // The skeleton with a root joint in front, so glb joints 1..22 are the body bones as in a TK5 part (the presenter poses
 // them by that order). Mesh joints move up by one to match.
-glb_skeleton :: proc(bone: tk5.Skeleton, meshes: []tk5.Mesh, allocator := context.allocator) -> (out: tk5.Skeleton) {
+glb_skeleton :: proc(bone: tk5.Skeleton, meshes: []tk6.Mesh, allocator := context.allocator) -> (out: tk5.Skeleton) {
 	out = bone
 	out.tie_margin = HELPER_TIE_MARGIN
 	out.bones = make([]tk5.Bone, len(bone.bones) + 1, allocator)

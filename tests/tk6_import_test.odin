@@ -208,7 +208,7 @@ tk6_import_models_load :: proc(t: ^testing.T) {
 }
 
 // Stage 00's waterfalls scroll and stage 01's fire steps through cells: the host places their textures differently a
-// moment later.
+// moment later. Stage 00's water draws with its ripples and shine, its floor with its cube reflection.
 @(test)
 tk6_stage_textures_move :: proc(t: ^testing.T) {
 	pack_dir, imported := tk6_pack(t)
@@ -232,6 +232,16 @@ tk6_stage_textures_move :: proc(t: ^testing.T) {
 		}
 		testing.expectf(t, moving > 10, "%s: %d nodes with moving textures", file, moving)
 	}
+	stage := render.asset_model(&assets, &g, render.asset_id(&assets, "stages/stage_00.glb"))
+	if stage == nil do return
+	water, wet_floor := 0, 0
+	for mesh in stage.meshes do for primitive in mesh {
+		surface := primitive.water
+		if surface.ripples != nil && surface.moving_ripples != nil && surface.shine_mask != nil && surface.highlight_power > 0 do water += 1
+		if primitive.wet_floor.cube != nil && primitive.wet_floor.reflection_mask != nil do wet_floor += 1
+	}
+	testing.expectf(t, water >= 6, "stage_00: %d water primitives", water)
+	testing.expectf(t, wet_floor == 1, "stage_00: %d wet floor primitives", wet_floor)
 }
 
 // Every voice a fighter can shout, the announcer lines the presenter plays by name and each stage's music resolve to a

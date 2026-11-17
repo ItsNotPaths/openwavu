@@ -4,8 +4,6 @@ import "core:fmt"
 import "core:os"
 import "../../db"
 import tk6_convert "../../convert/tk6"
-import tk5_convert "../../convert/tk5"
-import tk5 "../../formats/tk5"
 import tk6 "../../formats/tk6"
 import "../../fx"
 
@@ -123,14 +121,14 @@ write_meshes :: proc(im: ^Import, folder: string, library: tk6.Effect_Library) -
 		fail(im, "cannot create %s", folder)
 		return
 	}
-	textures := make(tk5_convert.Textures, context.temp_allocator)
+	textures := make(tk6_convert.Textures, context.temp_allocator)
 	for data in library.mesh_textures {
-		list, read := tk5.read_ntp3(data, context.temp_allocator)
+		list, read := tk6.read_ntp3(data, context.temp_allocator)
 		if read do for texture in list do textures[texture.hash] = texture
 	}
 	texture_files := write_textures(im, "effects", textures)
 	for data, index in library.meshes {
-		meshes, read := tk5.read_ndp3(data, context.temp_allocator, tk6.MATERIAL_SLOTS)
+		meshes, read := tk6.read_ndp3(data, context.temp_allocator, tk6.MATERIAL_SLOTS)
 		if !read do continue
 		file := fmt.tprintf("%s/%d.glb", folder, index)
 		if _, written := tk6_convert.write_model(im.root, file, meshes, texture_files, nil, nil); !written {
@@ -147,10 +145,10 @@ write_meshes :: proc(im: ^Import, folder: string, library: tk6.Effect_Library) -
 @(private = "file")
 write_flipbooks :: proc(im: ^Import, owner: string, flipbooks: [][][]byte) -> (files: [][]string) {
 	files = make([][]string, len(flipbooks), context.temp_allocator)
-	textures := make(tk5_convert.Textures, context.temp_allocator)
+	textures := make(tk6_convert.Textures, context.temp_allocator)
 	for frames, index in flipbooks {
 		for frame, number in frames {
-			list, read := tk5.read_ntp3(frame, context.temp_allocator)
+			list, read := tk6.read_ntp3(frame, context.temp_allocator)
 			if read && len(list) > 0 do textures[u32(index << 16 | number)] = list[0]
 		}
 	}
@@ -181,10 +179,10 @@ write_glow_trails :: proc(im: ^Import, character: tk6.Character, costume: string
 		if len(files) <= GLOW_TEXTURES do continue
 		entries := tk6.sections(files[GLOW_TEXTURES], context.temp_allocator) or_continue
 		if trail.texture >= len(entries) do continue
-		list, read := tk5.read_ntp3(entries[trail.texture], context.temp_allocator)
+		list, read := tk6.read_ntp3(entries[trail.texture], context.temp_allocator)
 		if !read || len(list) == 0 do continue
 		key := u32(trail.part << 16 | trail.texture)  // the frames carry hash 0
-		textures := make(tk5_convert.Textures, context.temp_allocator)
+		textures := make(tk6_convert.Textures, context.temp_allocator)
 		textures[key] = list[0]
 		texture := write_textures(im, owner, textures)[key] or_continue
 		effect := tk6_convert.glow_trail_effect(trail, texture, context.temp_allocator)
