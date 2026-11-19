@@ -19,6 +19,7 @@ enum { MENU_PICK = OW_PAD_BUTTON_3 | OW_PAD_START, MENU_BACK = OW_PAD_BUTTON_4 |
 enum { ENTRIES_MAX = 64, COSTUMES_MAX = 256, ROWS_MAX = 80, LINES_MAX = 12, TEXT_MAX = 64, ROWS_SHOWN = 26 };
 enum { PASSWORD_DIGITS = 4, DIGIT_VALUES = 10, SETTINGS_MAX = 32, NUMBER_STEPS = 100 };
 enum { RANDOM = -1 };  // a row's item for Random
+enum { OUTFITS_MAX = 64, OUTFIT_ROW = 1 << 16 };  // a costume row's item for saved outfit k: OUTFIT_ROW + k
 
 static const char *const MODE_NAMES[MODES] = {"VERSUS CPU", "VERSUS", "CPU VS CPU", "ONLINE", "CUSTOMIZE", "EXIT"};
 static const uint32_t MODE_BOT_SIDES[MODES] = {BOT_SIDE_2, 0, BOT_SIDE_1 | BOT_SIDE_2, 0, 0, 0};
@@ -67,6 +68,8 @@ static enum Screen screen;
 static enum Mode mode;
 static int cursors[SCREENS];
 static int side, fighter_picked;  // the side picking a fighter; the fighter whose costume is being picked
+static char outfits[OUTFITS_MAX][T6_OUTFIT_NAME_BYTES];  // fighter_picked's saved outfits
+static int outfit_count;
 static T6Loadout picks[OW_SIDES];
 static uint32_t held[OW_SIDES], frames;
 static bool match_ran, was_joined, banning;
@@ -258,13 +261,56 @@ static void build_fighter(void) {
     row_add("RANDOM", NULL, RANDOM);
 }
 
-// The side's pick is done: the next side, the stage, the lobby or customize.
-static void pick_fighter(int fighter, uint32_t costume) {
-    T6Loadout *pick = &picks[side];
+// --- outfits
+
+static int outfit_number(const char *outfit) { return atoi(strrchr(outfit, '/') + 1); }
+
+static int outfit_order(const void *first, const void *second) { return outfit_number(first) - outfit_number(second); }
+
+// The character's saved outfits, by number.
+static void load_outfits(const char *character) {
+    char prefix[T6_OUTFIT_NAME_BYTES], names[OUTFITS_MAX * T6_OUTFIT_NAME_BYTES];
+    int prefix_length = snprintf(prefix, sizeof prefix, T6_OUTFITS "%s/", character);
+    int64_t length = ow_list(prefix, (uint32_t)prefix_length, names, sizeof names - 1);
+    outfit_count = 0;
+    if (length < 0 || length >= (int64_t)sizeof names) return;
+    names[length] = 0;
+    for (char *line = strtok(names, "\n"); line && outfit_count < OUTFITS_MAX; line = strtok(NULL, "\n")) {
+        snprintf(outfits[outfit_count++], T6_OUTFIT_NAME_BYTES, "%s", line);
+    }
+    qsort(outfits, (size_t)outfit_count, sizeof outfits[0], outfit_order);
+}
+
+// Customize saves to the outfit picked, or to a new one after the character's last.
+static void name_outfit_target(const char *outfit) {
+    char name[T6_OUTFIT_NAME_BYTES];
+    int length = outfit ? snprintf(name, sizeof name, "%s", outfit)
+                         : snprintf(name, sizeof name, T6_OUTFITS "%s/%d", picks[side].character,
+                                    outfit_count ? outfit_number(outfits[outfit_count - 1]) + 1 : 1);
+    if (ow_save(T6_OUTFIT_TARGET, sizeof T6_OUTFIT_TARGET - 1, name, (uint32_t)length) != 0) snprintf(notice, sizeof notice, "the outfit can not be saved");
+}
+
+// --- fighter and costume
+
+static void costume_loadout(int fighter, uint32_t costume, T6Loadout *pick) {
+    *pick = (T6Loadout){.costume = costume};
     snprintf(pick->character, sizeof pick->character, "%s", fighters[fighter].id);
-    pick->costume = costume;
     pick_default_colours(pick);
+}
+
+static bool outfit_loadout(const char *outfit, T6Loadout *pick) {
+    T6Loadout loaded;
+    if (ow_load(outfit, (uint32_t)strlen(outfit), &loaded, sizeof loaded) != (int64_t)sizeof loaded) return false;
+    loaded.character[T6_NAME_BYTES - 1] = 0;
+    *pick = loaded;
+    return true;
+}
+
+// The side's pick is in picks[side]: the next side, the stage, the lobby or customize. outfit: the saved one picked, or NULL.
+static void pick_done(const char *outfit) {
+    T6Loadout *pick = &picks[side];
     if (mode == MODE_CUSTOMIZE) {
+        name_outfit_target(outfit);
         start_match(CUSTOMIZE, sizeof CUSTOMIZE - 1, "", 0);
     } else if (mode == MODE_ONLINE) {
         if (ow_ready(pick, sizeof *pick) != 0) snprintf(notice, sizeof notice, "the host refused the fighter");
@@ -286,27 +332,44 @@ static void step_fighter(uint32_t pressed) {
     }
     if (!(pressed & MENU_PICK)) return;
     int item = row_picked()->item;
+    fighter_picked = item == RANDOM ? rand() % fighter_count : item;
+    load_outfits(fighters[fighter_picked].id);
     if (item == RANDOM) {
-        pick_fighter(rand() % fighter_count, 1);
+        costume_loadout(fighter_picked, 1, &picks[side]);
+        pick_done(NULL);
         return;
     }
-    fighter_picked = item;
     cursors[SCREEN_COSTUME] = 0;
     screen = SCREEN_COSTUME;
 }
 
+// The costumes, then the saved outfits. Customize lists only the saved outfits, then a new one from costume 1.
 static void build_costume(void) {
     list_begin("COSTUME", "3: PICK   4: BACK");
-    for (int costume = 1; costume <= SDL_max(fighters[fighter_picked].costumes, 1); costume++) {
-        char label[TEXT_MAX];
+    char label[TEXT_MAX];
+    for (int costume = 1; mode != MODE_CUSTOMIZE && costume <= SDL_max(fighters[fighter_picked].costumes, 1); costume++) {
         snprintf(label, sizeof label, "COSTUME %d", costume);
         row_add(label, NULL, costume);
     }
+    for (int outfit = 0; outfit < outfit_count; outfit++) {
+        snprintf(label, sizeof label, "OUTFIT %d", outfit_number(outfits[outfit]));
+        row_add(label, NULL, OUTFIT_ROW + outfit);
+    }
+    if (mode == MODE_CUSTOMIZE) row_add("NEW COSTUME", NULL, 1);
 }
 
 static void step_costume(uint32_t pressed) {
     if (pressed & MENU_BACK) screen = SCREEN_FIGHTER;
-    else if (pressed & MENU_PICK) pick_fighter(fighter_picked, (uint32_t)row_picked()->item);
+    if (!(pressed & MENU_PICK)) return;
+    int item = row_picked()->item;
+    if (item < OUTFIT_ROW) {
+        costume_loadout(fighter_picked, (uint32_t)item, &picks[side]);
+        pick_done(NULL);
+    } else if (outfit_loadout(outfits[item - OUTFIT_ROW], &picks[side])) {
+        pick_done(outfits[item - OUTFIT_ROW]);
+    } else {
+        snprintf(notice, sizeof notice, "the outfit did not load");
+    }
 }
 
 static void build_stage(void) {
@@ -336,7 +399,11 @@ static void match_over(void) {
     else if (view.winner < 0) snprintf(notice, sizeof notice, "the match was a draw");
     else snprintf(notice, sizeof notice, "side %d won the match", view.winner + 1);
     side = 0;
-    screen = mode == MODE_ONLINE ? SCREEN_LOBBY : match_ran || mode == MODE_CUSTOMIZE ? SCREEN_FIGHTER : SCREEN_STAGE;
+    screen = mode == MODE_ONLINE ? SCREEN_LOBBY : match_ran ? SCREEN_FIGHTER : SCREEN_STAGE;
+    if (mode == MODE_CUSTOMIZE) {
+        load_outfits(fighters[fighter_picked].id);
+        screen = SCREEN_COSTUME;
+    }
 }
 
 // --- online

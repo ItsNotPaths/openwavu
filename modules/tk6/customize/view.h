@@ -6,13 +6,14 @@
 
 #include "loadout.h"
 
-enum { T6_CUSTOMIZE_VIEW_VERSION = 1 };
+enum { T6_CUSTOMIZE_VIEW_VERSION = 2 };
 
 typedef struct {
     uint32_t version;  // T6_CUSTOMIZE_VIEW_VERSION
     T6Loadout loadout;
     uint32_t row;                         // the cursor: an index into the shop's categories
     int16_t chosen[T6_ITEM_CATEGORIES];   // shop item index per category, -1: the costume's own
+    uint32_t done;                        // 1 once the player picked done: the presenter saves the outfit
 } T6CustomizeView;
 
 #endif

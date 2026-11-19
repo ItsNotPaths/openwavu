@@ -28,6 +28,10 @@ typedef struct sqlite3 sqlite3;
 const char *t6_shop_load(sqlite3 *db, const char *character, T6Shop *out);
 // The category's item after chosen (-1: the costume's own) going step (+1, -1); past either end is the costume's own.
 int t6_shop_next(const T6Shop *shop, int category, int chosen, int step);
+// The shop items the loadout wears as chosen indexes, -1 where it wears the costume's own.
+void t6_shop_chosen(const T6Shop *shop, const T6Loadout *loadout, int16_t chosen[T6_ITEM_CATEGORIES]);
+// The costume's own colours (costume_colour); set 0 without a row.
+void t6_costume_colours(sqlite3 *db, const char *character, uint32_t costume, uint8_t colours[T6_COLOUR_CHANNELS]);
 // The loadout's shop items and colours: base_colours (the costume's), then those the chosen records set.
 void t6_shop_dress(const T6Shop *shop, const int16_t chosen[T6_ITEM_CATEGORIES], const uint8_t base_colours[T6_COLOUR_CHANNELS],
                    T6Loadout *loadout);

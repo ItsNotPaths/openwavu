@@ -14,4 +14,10 @@ typedef struct {
     uint8_t colours[T6_COLOUR_CHANNELS];      // the texture set of each part colour channel (costume_colour, shop_item colour_n)
 } T6Loadout;
 
+// A saved outfit: a T6Loadout as the save outfits/<character>/<number>. The app puts the name customize saves to in the
+// save T6_OUTFIT_TARGET.
+#define T6_OUTFITS "outfits/"
+#define T6_OUTFIT_TARGET "customize/target"
+enum { T6_OUTFIT_NAME_BYTES = 64 };
+
 #endif

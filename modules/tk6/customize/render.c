@@ -1,5 +1,6 @@
 // Stock TK6 customize presenter (customize_render.wasm): the menu rows on the left, the dressed fighter on the right,
-// turned by the right stick. It wears the view's loadout as a match would (t6_wear), so what shows is what plays.
+// turned by the right stick. It wears the view's loadout as a match would (t6_wear), so what shows is what plays. On done
+// it saves the loadout as the outfit the app named.
 // (hole tk6-customize-pose :tags (tk6 look) :sev polish) the fighter stands in the glb rest pose, not the idle.
 #include <SDL3/SDL.h>
 #include <math.h>
@@ -29,6 +30,8 @@ static T6CustomizeView view;
 static T6Loadout dressed;  // the loadout the outfit was last loaded for
 static T6Outfit outfit;
 static float turn, lean;  // lean: the right stick, -1..1
+static char target[T6_OUTFIT_NAME_BYTES];  // the outfit save; empty: none
+static bool saved;
 
 static struct {
     OwScene scene;
@@ -96,9 +99,21 @@ static void draw_rows(void) {
     text_at(x, y + LINE, "LEFT/RIGHT: ITEM   RIGHT STICK: TURN   3: DONE   4: BACK");
 }
 
+static void read_target(void) {
+    int64_t length = ow_load(T6_OUTFIT_TARGET, sizeof T6_OUTFIT_TARGET - 1, target, sizeof target - 1);
+    target[length > 0 && length < (int64_t)sizeof target ? length : 0] = 0;
+}
+
+static void save_outfit(void) {
+    if (!view.done || saved || !target[0]) return;
+    saved = true;
+    if (ow_save(target, (uint32_t)strlen(target), &view.loadout, sizeof view.loadout) != 0) ow_log(OW_STR("customize: the outfit did not save"));
+}
+
 OW_EXPORT(ow_init) int32_t init(void) {
     db = ow_db_open(DB_PATH, sizeof DB_PATH - 1);
     if (!db || !read_view() || t6_shop_load(db, view.loadout.character, &shop)) return 1;
+    read_target();
     dress();
     return 0;
 }
@@ -106,6 +121,7 @@ OW_EXPORT(ow_init) int32_t init(void) {
 OW_EXPORT(ow_frame) void frame(float dt, uint32_t cmdbuf) {
     (void)cmdbuf;
     if (!read_view()) return;
+    save_outfit();
     dress();
     read_stick();
     send_scene(dt);
