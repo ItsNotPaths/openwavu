@@ -91,6 +91,7 @@ enum : uint16_t {
     T6_ALIAS_GUARD_AIR = T6_ALIAS_BASE + 35,   // a guarded hit in the air
     T6_ALIAS_KEEPS_BOUND = T6_ALIAS_BASE + 36,  // a plain cancel into these keeps the bound, as into the launches
     T6_ALIAS_KEEPS_BOUND_LAST = T6_ALIAS_BASE + 38,
+    // The floor falls share these on purpose: a bound that breaks the floor plays its bound again on landing below.
     T6_ALIAS_FLOOR_FALL = T6_ALIAS_BASE + 36,    // a floor break drops a fighter on its feet, and the victim's opponent
     T6_ALIAS_FLOOR_FALL_OFF_FEET = T6_ALIAS_BASE + 37,  // the victim down or in the air: + 1 lying (STATE_DOWNED), + 2 by a
                                                         // break property value other than 0 (aliases 37..40)

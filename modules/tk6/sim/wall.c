@@ -289,8 +289,7 @@ static WallSpheres move_spheres(WallSpheres spheres, T6Vec4 offset) {
     return spheres;
 }
 
-// The walls a sphere meets: the quads of the current level that are not broken (t6_wall_present), none while the floor
-// is off.
+// The wall quads to scan, none while the floor is off; the scans skip the ones not present (t6_wall_present).
 static int32_t wall_count(const T6World *w) { return t6_floor_disabled(w) ? 0 : w->stage->wall_count; }
 
 // One pass over every wall quad: the sphere moves out of each quad it crosses, in order.

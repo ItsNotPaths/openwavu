@@ -240,7 +240,7 @@ void t6_hit_records_clear(const T6World *w, T6Fighter *f) {
     }
 }
 
-// (hole tk6-effect-hitboxes :tags (tk6 sim effects) :sev gap) wrong premise: point code 0x32 is a worn part's point (special points block +0x78, part from property 0x8128), not this list, so the 89 code-0x32 moves are plain segments to a weapon point; the real list is item projectiles (property 0x8140, header props 0x8125..0x8133, 5 entries, tested every move as a last-to-this-frame segment), nothing spawns them; tk6decomp effect_hitboxes.md.
+// (hole tk6-effect-hitboxes :tags (tk6 sim effects) :sev gap) this list is the item projectiles (property 0x8140, header props 0x8125..0x8133, 5 entries, each tested every move as a last-to-this-frame segment); nothing spawns them yet. Point code 0x32 is a worn part's point (special points block +0x78, part from property 0x8128), not this list; tk6decomp effect_hitboxes.md.
 const T6HitSegment *t6_effect_hitboxes(const T6EffectHitboxes *table, int32_t side, int32_t *count) {
     *count = table[side].count;  // hitboxes of the effect on this side
     return table[side].segment;

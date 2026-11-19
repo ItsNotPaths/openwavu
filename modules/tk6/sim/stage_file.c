@@ -242,17 +242,15 @@ static const char *open_source(Source *source, T6Bytes collision, T6Bytes surfac
     if (source->wall_count > T6_WALL_LIMIT) return "collision: more walls than T6_WALL_LIMIT";
     Json all_nodes = json_get(json_root(&source->glb.json), "nodes"), node = json_first(all_nodes);
     int32_t list, index, nodes[T6_START_LISTS] = {};
+    source->level_heights = json_missing(&source->glb.json);
     for (int32_t at = 0; at < json_count(all_nodes); at++, node = json_after(node)) {
+        if (json_is(json_get(node, "name"), "stage")) source->level_heights = json_get(json_get(node, "extras"), "level_heights");
         if (!start_node(node, &list, &index)) continue;
         nodes[list]++;
         if (index >= source->start_count[list]) source->start_count[list] = index + 1;
     }
     for (list = 0; list < T6_START_LISTS; list++)
         if (nodes[list] != source->start_count[list]) return "collision: start indexes have gaps";
-    source->level_heights = json_missing(&source->glb.json);
-    node = json_first(all_nodes);
-    for (int32_t at = 0; at < json_count(all_nodes); at++, node = json_after(node))
-        if (json_is(json_get(node, "name"), "stage")) source->level_heights = json_get(json_get(node, "extras"), "level_heights");
     return NULL;
 }
 
