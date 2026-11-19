@@ -7,6 +7,12 @@ import tk6 "../../formats/tk6"
 
 Textures :: map[u32]tk6.Texture  // by hash
 
+// A texture's files in each set of its material channel (gltf.Texture_Sets); "" where the set has none.
+Texture_Set_Files :: struct {
+	channel: int,
+	files:   []string,
+}
+
 // NTP3 texture -> DDS bytes: DXT blocks as stored, ARGB8 as RGBA8; a cube map keeps its six faces.
 texture_dds :: proc(t: tk6.Texture, allocator := context.allocator) -> (file: []byte, ok: bool) {
 	pixels := make([dynamic]byte, context.temp_allocator)

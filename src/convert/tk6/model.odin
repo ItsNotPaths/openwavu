@@ -21,7 +21,7 @@ BODY_BONES :: 23  // animated by the 23 channels; the rest are helpers
 // layers: per mesh of a stage, or nil; glb node k is then the root of layer k, the meshes its children, with
 // layer_orders[k] as its extras draw_order. animations: per mesh, its node's extras texture_animation, or nil.
 // Mesh k is glb node first_mesh_node + k.
-write_model :: proc(root, file: string, meshes: []tk6.Mesh, textures: tk5_convert.Texture_Files, blends: []gltf.Blend, skeleton: Maybe(formats.Skeleton), matrices: []Maybe([16]f32) = nil, layers: []int = nil, layer_orders: []int = nil, mop: formats.Mop = {}, animations: []gltf.Texture_Animation = nil) -> (first_mesh_node: int, ok: bool) {
+write_model :: proc(root, file: string, meshes: []tk6.Mesh, textures: tk5_convert.Texture_Files, blends: []gltf.Blend, skeleton: Maybe(formats.Skeleton), matrices: []Maybe([16]f32) = nil, layers: []int = nil, layer_orders: []int = nil, mop: formats.Mop = {}, animations: []gltf.Texture_Animation = nil, texture_sets: map[u32]Texture_Set_Files = nil) -> (first_mesh_node: int, ok: bool) {
 	context.allocator = context.temp_allocator
 	g: gltf.Gltf
 	scene: gltf.Scene
@@ -37,7 +37,7 @@ write_model :: proc(root, file: string, meshes: []tk6.Mesh, textures: tk5_conver
 		append(&g.nodes, gltf.Node{name = fmt.tprintf("layer_%d", layer), extras = extras})
 		append(&scene.nodes, layer)
 	}
-	materials := Materials{glb = file, files = textures, blends = blends, by_look = make(map[Material_Look]int)}
+	materials := Materials{glb = file, files = textures, texture_sets = texture_sets, blends = blends, by_look = make(map[Material_Look]int)}
 	first_mesh_node = len(g.nodes)
 	for mesh, mesh_index in meshes {
 		out := gltf.Mesh{name = mesh.name}
@@ -87,6 +87,7 @@ write_model :: proc(root, file: string, meshes: []tk6.Mesh, textures: tk5_conver
 Materials :: struct {
 	glb:     string,  // the pack path being written
 	files:   tk5_convert.Texture_Files,
+	texture_sets: map[u32]Texture_Set_Files,
 	blends:  []gltf.Blend,
 	by_look: map[Material_Look]int,
 }
@@ -236,6 +237,11 @@ material :: proc(g: ^gltf.Gltf, materials: ^Materials, passes: []tk6.Material, u
 	if look.unlit do gltf.set_unlit(g, &out)
 	if look.keep_below > 0 do gltf.set_keep_below(g, &out, look.keep_below)
 	if look.still_base do extras["still_base"] = json.Boolean(true)
+	if sets, has := materials.texture_sets[look.hash]; has && !reflects {
+		textures := make([]int, len(sets.files))
+		for file, set in sets.files do textures[set] = file == "" ? -1 : gltf.add_dds_texture(g, gltf.relative_uri(materials.glb, file))
+		extras["texture_sets"] = as_json(gltf.Texture_Sets{channel = sets.channel, textures = textures})
+	}
 	texture :: proc(g: ^gltf.Gltf, materials: ^Materials, hash: u32) -> int {
 		file, has := materials.files[hash]
 		return has ? gltf.add_dds_texture(g, gltf.relative_uri(materials.glb, file)) : -1

@@ -208,8 +208,9 @@ import_costume :: proc(im: ^Import, character: tk6.Character, costume: int, bone
 	db.insert(w, "costume", id, name)
 	tk6_convert.write_costume_index(w, character, costume, name)
 	db.insert(w, "costume_voice", id, name, i64(character.number))
+	db.insert(w, "costume_texture_set", id, name, i64(worn.colours[0]), i64(worn.colours[1]), i64(worn.colours[2]), i64(worn.body_texture_set))
 	body_part := fmt.tprintf("%s_%s_body", id, name)
-	first_mesh_node, written := write_part(im, id, body_part, "body", body_part, tk6.body_file(character), texture_set = worn.body_texture_set)
+	first_mesh_node, written := write_part(im, id, body_part, "body", body_part, tk6.body_file(character), colour_files = false)
 	if !written {
 		fail(im, "%s: body model did not convert", id)
 		return
@@ -227,7 +228,7 @@ import_costume :: proc(im: ^Import, character: tk6.Character, costume: int, bone
 		if tk6.is_effect_model(im.game, tk6.part_file(character, part.slot)) do continue
 		for mesh in part.hidden_meshes do hidden[mesh] = true
 		part_id := fmt.tprintf("%s_part_%d", id, part.slot)
-		if _, part_written := write_part(im, id, part_id, "item", body_part, tk6.part_file(character, part.slot), worn.colours); !part_written {
+		if _, part_written := write_part(im, id, part_id, "item", body_part, tk6.part_file(character, part.slot), colour_files = true); !part_written {
 			fail(im, "%s: part %d did not convert", id, part.slot)
 			continue
 		}
@@ -241,41 +242,75 @@ import_costume :: proc(im: ^Import, character: tk6.Character, costume: int, bone
 }
 
 // One model file as parts/<owner>/<part>.glb on its own skeleton (the body's bones, then its cloth joints), and its
-// part row. Its textures are its own, the set of each colour channel's colour (set 0 when the part has fewer: Mokujin's
-// heads) and its texture set.
+// part row. Its textures are its own and set 0 of each material channel; the other sets go to material extras.
 // (hole tk6-physics :tags (tk6 importer) :sev polish) ties and cloth flaps are rigid (user: no physics for now); model section 3 is the swing data, unread.
-write_part :: proc(im: ^Import, owner, part, slot, skeleton_part: string, file: int, colours: [tk6.COLOUR_CHANNELS]int = {}, texture_set := 0) -> (first_mesh_node: int, ok: bool) {
+write_part :: proc(im: ^Import, owner, part, slot, skeleton_part: string, file: int, colour_files: bool) -> (first_mesh_node: int, ok: bool) {
 	sections := tk6.sections(read_file(im, file) or_return, context.temp_allocator) or_return
 	if len(sections) <= tk6.MODEL_BONES do return
 	bone := tk6.read_bone(sections[tk6.MODEL_BONES], context.temp_allocator) or_return
-	texture_sections := make([dynamic][]byte, context.temp_allocator)
-	append(&texture_sections, sections[tk6.MODEL_TEXTURES])
-	for colour, channel in colours {
-		for candidate in ([]int{colour, 0}) {
-			file_after_part, set := tk6.colour_set(channel, candidate)
-			colour_sections := tk6.sections(read_file(im, file + file_after_part) or_continue, context.temp_allocator) or_continue
-			if set < len(colour_sections) && len(colour_sections[set]) > 0 {
-				append(&texture_sections, colour_sections[set])
-				break
-			}
-		}
-	}
-	if len(sections) > tk6.MODEL_TEXTURE_SETS {
-		sets := tk6.sections(sections[tk6.MODEL_TEXTURE_SETS], context.temp_allocator) or_else nil
-		if texture_set < len(sets) do append(&texture_sections, sets[texture_set])
-	}
 	textures := make(tk6_convert.Textures, context.temp_allocator)
-	for section in texture_sections {
-		list := tk6.read_ntp3(section, context.temp_allocator) or_continue
-		for texture in list do if texture.hash not_in textures do textures[texture.hash] = texture
+	add_textures(&textures, sections[tk6.MODEL_TEXTURES])
+	channels := channel_sets(im, colour_files ? file : -1, sections)
+	for sets in channels do if len(sets) > 0 do for hash, texture in sets[0] do if hash not_in textures do textures[hash] = texture
+	files := write_textures(im, owner, textures)
+	texture_sets := make(map[u32]tk6_convert.Texture_Set_Files, context.temp_allocator)
+	for sets, channel in channels {
+		if len(sets) < 2 do continue
+		for hash in sets[0] {
+			if hash not_in files do continue
+			set_files := make([]string, len(sets), context.temp_allocator)
+			set_files[0] = files[hash]
+			for set in 1 ..< len(sets) do if texture, has := sets[set][hash]; has {
+				set_files[set] = write_texture(im, owner, fmt.tprintf("%08x_%d_%d", hash, channel, set), texture)
+			}
+			texture_sets[hash] = {channel, set_files}
+		}
 	}
 	meshes := tk6.read_ndp3(sections[tk6.MODEL_MESHES], context.temp_allocator, tk6.MATERIAL_SLOTS) or_return
 	skeleton := tk6_convert.glb_skeleton(bone, meshes, context.temp_allocator)
 	make_dir(join(im.root, "parts", owner)) or_return
 	glb := fmt.tprintf("parts/%s/%s.glb", owner, part)
-	first_mesh_node = tk6_convert.write_model(im.root, glb, meshes, write_textures(im, owner, textures), nil, skeleton) or_return
+	first_mesh_node = tk6_convert.write_model(im.root, glb, meshes, files, nil, skeleton, texture_sets = texture_sets) or_return
 	db.insert(&im.w, "part", part, owner, slot, skeleton_part, glb)
 	return first_mesh_node, true
+}
+
+// The texture sets of each material channel by set: channels 0..COLOUR_CHANNELS-1 the colours of the part's colour
+// files (set = colour), the last the model's own sets. A missing set stays empty: the material keeps its own.
+// file -1: a model with no colour files (the body).
+channel_sets :: proc(im: ^Import, file: int, sections: [][]byte) -> (channels: [tk6.COLOUR_CHANNELS + 1][]tk6_convert.Textures) {
+	for channel in 0 ..< tk6.COLOUR_CHANNELS {
+		if file < 0 do break
+		sets := make([]tk6_convert.Textures, tk6.COLOUR_FILES * tk6.COLOUR_SETS, context.temp_allocator)
+		colour_sections: [][]byte
+		for &textures, colour in sets {
+			file_after_part, set := tk6.colour_set(channel, colour)
+			if set == 0 do colour_sections = tk6.sections(read_file(im, file + file_after_part) or_else nil, context.temp_allocator) or_else nil
+			textures = make(tk6_convert.Textures, context.temp_allocator)
+			if set < len(colour_sections) do add_textures(&textures, colour_sections[set])
+		}
+		channels[channel] = without_empty_tail(sets)
+	}
+	if len(sections) > tk6.MODEL_TEXTURE_SETS {
+		own := tk6.sections(sections[tk6.MODEL_TEXTURE_SETS], context.temp_allocator) or_else nil
+		sets := make([]tk6_convert.Textures, len(own), context.temp_allocator)
+		for &textures, set in sets {
+			textures = make(tk6_convert.Textures, context.temp_allocator)
+			add_textures(&textures, own[set])
+		}
+		channels[tk6.COLOUR_CHANNELS] = without_empty_tail(sets)
+	}
+	return
+}
+
+without_empty_tail :: proc(sets: []tk6_convert.Textures) -> []tk6_convert.Textures {
+	count := len(sets)
+	for count > 0 && len(sets[count - 1]) == 0 do count -= 1
+	return sets[:count]
+}
+
+add_textures :: proc(textures: ^tk6_convert.Textures, section: []byte) {
+	for texture in tk6.read_ntp3(section, context.temp_allocator) or_else nil do if texture.hash not_in textures do textures[texture.hash] = texture
 }
 
 // The six layers as one glb, each placed by its nodes, and the walls and floor.
@@ -343,26 +378,28 @@ lower_stage :: proc(matrices: []Maybe([16]f32), collision: ^tk6.Stage_Collision)
 // Each new hash of owner as a texture row. Returns the file of every hash, written now or before.
 write_textures :: proc(im: ^Import, owner: string, textures: tk6_convert.Textures) -> (files: tk5_convert.Texture_Files) {
 	files = make(tk5_convert.Texture_Files, context.temp_allocator)
+	hashes, _ := slice.map_keys(textures, context.temp_allocator)
+	slice.sort(hashes)
+	for hash in hashes do if file := write_texture(im, owner, fmt.tprintf("%08x", hash), textures[hash], hash); file != "" do files[hash] = file
+	return
+}
+
+// textures/<owner>/<name>.dds once per import, and its texture row when hash is given; "" when it does not convert.
+write_texture :: proc(im: ^Import, owner, name: string, texture: tk6.Texture, hash: Maybe(u32) = nil) -> (file: string) {
 	if !make_dir(join(im.root, "textures", owner)) {
 		fail(im, "cannot create textures/%s", owner)
 		return
 	}
-	hashes, _ := slice.map_keys(textures, context.temp_allocator)
-	slice.sort(hashes)
-	for hash in hashes {
-		file := fmt.tprintf("textures/%s/%08x.dds", owner, hash)
-		key := fmt.tprintf("%s/%08x", owner, hash)
-		if key not_in im.textures {
-			dds, converted := tk6_convert.texture_dds(textures[hash], context.temp_allocator)
-			if !converted || os.write_entire_file(join(im.root, file), dds) != nil {
-				fail(im, "texture %s did not convert", key)
-				continue
-			}
-			db.insert(&im.w, "texture", owner, i64(hash), file)
-			im.textures[strings.clone(key)] = true
-		}
-		files[hash] = file
+	file = fmt.tprintf("textures/%s/%s.dds", owner, name)
+	key := fmt.tprintf("%s/%s", owner, name)
+	if key in im.textures do return
+	dds, converted := tk6_convert.texture_dds(texture, context.temp_allocator)
+	if !converted || os.write_entire_file(join(im.root, file), dds) != nil {
+		fail(im, "texture %s did not convert", key)
+		return ""
 	}
+	if number, has := hash.?; has do db.insert(&im.w, "texture", owner, i64(number), file)
+	im.textures[strings.clone(key)] = true
 	return
 }
 

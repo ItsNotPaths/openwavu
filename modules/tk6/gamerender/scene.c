@@ -40,6 +40,7 @@ typedef struct {
 
 static Part parts[T6_FIGHTER_COUNT][PARTS_MAX];
 static int part_count[T6_FIGHTER_COUNT];
+static uint8_t texture_sets[T6_FIGHTER_COUNT][4];  // costume_texture_set: the colour palette, then the body's set
 static HiddenMesh hidden_meshes[T6_FIGHTER_COUNT][HIDDEN_MESHES_MAX];
 static int hidden_mesh_count[T6_FIGHTER_COUNT];
 static T6Visual visual;
@@ -73,6 +74,14 @@ static void load_parts(sqlite3 *db, int side, const T6Loadout *loadout) {
         part->asset = t6_asset_of(sqlite3_column_text(rows, 1));
         if (part->asset) part_count[side]++;
     }
+    sqlite3_finalize(rows);
+    memset(texture_sets[side], 0, sizeof texture_sets[side]);
+    query = "SELECT texture_set_0, texture_set_1, texture_set_2, texture_set_3 FROM costume_texture_set WHERE character = ?1 AND costume = ?2";
+    if (sqlite3_prepare_v2(db, query, -1, &rows, NULL) != SQLITE_OK) return;
+    sqlite3_bind_text(rows, 1, loadout->character, -1, SQLITE_STATIC);
+    sqlite3_bind_text(rows, 2, costume, -1, SQLITE_STATIC);
+    if (sqlite3_step(rows) == SQLITE_ROW)
+        for (int channel = 0; channel < 4; channel++) texture_sets[side][channel] = (uint8_t)sqlite3_column_int(rows, channel);
     sqlite3_finalize(rows);
 }
 
@@ -222,6 +231,7 @@ void t6_scene_send(const T6View *view, float seconds) {
                 .class = OW_CLASS_GAMEPLAY,
             };
             memcpy(node->id, parts[side][at].id, sizeof node->id);
+            memcpy(node->texture_sets, texture_sets[side], sizeof node->texture_sets);
         }
         for (int at = 0; at < hidden_mesh_count[side]; at++) {
             const HiddenMesh *hidden = &hidden_meshes[side][at];

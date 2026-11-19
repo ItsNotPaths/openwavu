@@ -868,6 +868,19 @@ CREATE TABLE shop_item (
 	PRIMARY KEY (character, number)
 );
 
+-- The texture set each material channel of the costume's parts draws (OwNode texture_sets): channels 0..2 the colour
+-- palette, 3 the body model's own set.
+CREATE TABLE costume_texture_set (
+	character     TEXT NOT NULL,
+	costume       TEXT NOT NULL,
+	texture_set_0 INTEGER NOT NULL,
+	texture_set_1 INTEGER NOT NULL,
+	texture_set_2 INTEGER NOT NULL,
+	texture_set_3 INTEGER NOT NULL,
+	PRIMARY KEY (character, costume),
+	FOREIGN KEY (character, costume) REFERENCES costume(character, id)
+);
+
 CREATE TABLE costume_voice (
 	character TEXT NOT NULL,
 	costume   TEXT NOT NULL,
