@@ -154,6 +154,7 @@ GLOW_HEAD_MODES :: bit_set[0 ..< 8]{0, 1, 3, 5}  // modes 2, 4 draw no head glow
 // (hole tk6-glow-pulse :tags (tk6 effects) :sev polish) the head glow and ribbon do not pulse (|sin| over a period of the point count) and the depth push toward the camera is left out.
 // A glow trail as a ribbon through its point's last positions, fading head to tail, with a glow at its head; the
 // level fades it in and out (the entry's fade).
+// (hole tk6-glow-always :tags (tk6 effects) :sev polish) mode 0 trails (Xiaoyu's default bracelets) show even at rest: the game's slow cutoff for them (glow object +0x460) and the pulse period are not traced; her two 0-point head lights (joint 75) do not show, likely held in bind pose (tk6-head-chain).
 glow_trail_effect :: proc(trail: tk6.Glow_Trail, texture: string, allocator := context.allocator) -> fx.Effect {
 	frames := make([]string, 1, allocator)
 	frames[0] = texture
