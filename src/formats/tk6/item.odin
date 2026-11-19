@@ -9,6 +9,12 @@ ITEM_CATEGORIES :: 23
 ITEM_SLOTS :: 72
 NO_FILE_SLOT :: -1
 CHICK_KIND :: 0x22  // counts as kind 0 when the definition says so (Bruce's black Mohawk)
+PALETTE_COLOUR :: -1
+// Definition +0x54: 0 = the parts take the costume palette (default costume items); else they take +0x56..+0x58, one
+// colour per channel, 0xff = colour 0 (Fingerless Gloves White ff, Blue 03, Yellow 04).
+// (hole tk6-item-colour-mode :tags (tk6 importer look) :sev polish) colour mode 2 (372 definitions) is taken as mode 1; what it changes is not traced.
+COLOUR_MODE :: 0x54
+ITEM_COLOURS :: 0x56
 
 // One part of an item: a model file put in one of the fighter's slots, with the kind moves ask about.
 Item_Part :: struct {
@@ -33,6 +39,7 @@ Item :: struct {
 	costumes:      u32,   // default costume bits (COSTUME_BITS)
 	hair_group:    int,   // a Hair Back piece must match the Hair Base piece
 	empties_slots: bool,  // emblem items: their slots stay empty
+	colours:       [COLOUR_CHANNELS]int,  // the item's own texture set per colour channel; PALETTE_COLOUR: the costume's
 	parts:         []Item_Part,
 	removes, adds: []Item_Rule,
 	hidden_meshes: []int, // body meshes the item covers
@@ -107,6 +114,10 @@ read_item :: proc(record: []byte, allocator := context.allocator) -> (item: Item
 	item.key, item.family = tk5.be_u32(record, 0x38), tk5.be_u32(record, 0x3c)
 	item.category, item.costumes = int(record[0x40]), tk5.be_u32(record, 0x50)
 	item.hair_group, item.empties_slots = int(record[0x59]), record[0x49] != 0
+	for &colour, channel in item.colours {
+		own := record[ITEM_COLOURS + channel]
+		colour = record[COLOUR_MODE] == 0 ? PALETTE_COLOUR : own == 0xff ? 0 : int(own)
+	}
 	chick_is_plain := record[0x4b] == 1
 	at := DEFINITION_HEADER
 	if at + PART_RECORD_SIZE * int(record[0x41]) > len(record) do return

@@ -810,7 +810,10 @@ CREATE TABLE item (
 	family        INTEGER NOT NULL,  -- shared by the colour variants; slot rules name it
 	category      TEXT NOT NULL REFERENCES item_category(name),
 	hair_group    INTEGER NOT NULL,  -- a hair_back item must match the hair_base item's
-	empties_slots INTEGER NOT NULL DEFAULT 0  -- emblem items: their slots stay empty
+	empties_slots INTEGER NOT NULL DEFAULT 0, -- emblem items: their slots stay empty
+	colour_0      INTEGER,  -- the item's own texture set per part colour channel; NULL: the loadout's (costume palette)
+	colour_1      INTEGER,
+	colour_2      INTEGER
 );
 
 CREATE TABLE costume_item (  -- the items a default costume wears

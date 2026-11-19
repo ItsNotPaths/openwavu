@@ -24,7 +24,9 @@ write_items :: proc(w: ^db.Writer, character: tk6.Character, file: tk6.Item_File
 	for item, index in file.items {
 		key := item_key(character, index)
 		key_index[item.key] = index
-		db.insert(w, "item", key, character.id, item.name, i64(item.family), category_names[item.category], i64(item.hair_group), i64(int(item.empties_slots)))
+		colours: [tk6.COLOUR_CHANNELS]db.Value
+		for colour, channel in item.colours do colours[channel] = colour == tk6.PALETTE_COLOUR ? db.Null{} : i64(colour)
+		db.insert(w, "item", key, character.id, item.name, i64(item.family), category_names[item.category], i64(item.hair_group), i64(int(item.empties_slots)), colours[0], colours[1], colours[2])
 		for part, number in item.parts {
 			file_slot: db.Value = part.file_slot == tk6.NO_FILE_SLOT ? db.Null{} : i64(part.file_slot)
 			part_id: db.Value = slice.contains(converted, part.file_slot) ? item_part_id(character, part.file_slot) : db.Null{}
