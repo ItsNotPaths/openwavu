@@ -5,7 +5,6 @@ import "core:encoding/hex"
 import "core:fmt"
 import "core:os"
 import "core:slice"
-import "core:strconv"
 import "core:strings"
 import "../titlepack"
 
@@ -107,7 +106,7 @@ listing :: proc(dir: string) -> (packs: []titlepack.Listed) {
 	}
 	slice.sort_by(found[:], proc(a, b: titlepack.Listed) -> bool {
 		if a.id != b.id do return a.id < b.id
-		return version_less(b.version, a.version)
+		return titlepack.version_less(b.version, a.version)
 	})
 	return found[:]
 }
@@ -124,18 +123,6 @@ listed_file :: proc(dir, sums, file: string) -> (sha256: string, size: i64) {
 		return sum, info.size
 	}
 	return
-}
-
-// "1.10" after "1.9": dot-separated numbers compared as numbers, anything else as text.
-version_less :: proc(a, b: string) -> bool {
-	a_parts, b_parts := strings.split(a, ".", context.temp_allocator), strings.split(b, ".", context.temp_allocator)
-	for index in 0 ..< min(len(a_parts), len(b_parts)) {
-		a_number, a_is := strconv.parse_int(a_parts[index])
-		b_number, b_is := strconv.parse_int(b_parts[index])
-		if a_is && b_is && a_number != b_number do return a_number < b_number
-		if !(a_is && b_is) && a_parts[index] != b_parts[index] do return a_parts[index] < b_parts[index]
-	}
-	return len(a_parts) < len(b_parts)
 }
 
 @(private = "file")
