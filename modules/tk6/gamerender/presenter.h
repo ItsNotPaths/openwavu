@@ -4,6 +4,7 @@
 
 #include <stdbool.h>
 #include "openwavu.h"
+#include "gamerender/outfit.h"
 #include "pack_file.h"
 #include "view.h"
 
@@ -16,8 +17,6 @@ void t6_scene_send(const T6View *view, float seconds);
 // A voice of `side` started with this voice row face: the fighter's face plays it.
 void t6_scene_voice_face(const T6View *view, int side, uint16_t voice_face);
 typedef struct sqlite3 sqlite3;
-// The ow_asset id of a pack path; 0 for none.
-uint32_t t6_asset_of(const unsigned char *path);
 // The stage's glb, and its floor tiles when it is infinite.
 void t6_stage_init(sqlite3 *db, const T6View *view);
 // The stage nodes of this frame, at most max; returns how many. midpoint: the fighters', metres.

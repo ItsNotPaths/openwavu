@@ -13,38 +13,19 @@
 #include "sqlite3.h"
 
 enum {
-    PARTS_MAX = 1 + T6_WORN_SLOTS,  // per fighter: the body and a part per worn slot
-    HIDDEN_MESHES_MAX = 64,  // per fighter: body meshes the worn items cover
     BODY_JOINTS = 23,   // glb joints 0..22: the root, then the body bones the sim's skeleton B moves
     FIRST_FINGER_JOINT = FIRST_FINGER_BONE + 25,  // glb joints 76..105 (BONE records 75..104) are A bones 51..80
     POSED_BONES = FIRST_FACE_JOINT + FACE_JOINTS,  // joints 23..75 and 106, 107 are left zero: they keep their rest pose
     STAGE_NODES_MAX = 256,  // layers and floor tiles
-    NODES_MAX = T6_FIGHTER_COUNT * (PARTS_MAX + HIDDEN_MESHES_MAX) + STAGE_NODES_MAX,
+    NODES_MAX = T6_FIGHTER_COUNT * (T6_OUTFIT_PARTS_MAX + T6_OUTFIT_HIDDEN_MAX) + STAGE_NODES_MAX,
     FX_MAX = 128,
-    BODY_CHANNEL = T6_COLOUR_CHANNELS,  // the body model's own sets: 1 paints hair on the scalp
-    SCALP_HAIR_SET = 1,
 };
 
 // glb joint -> skeleton B slot, joints 1..22; helpers keep their rest pose under their parent.
 static const int BODY_SLOT[BODY_JOINTS] = {-1, 0, 1, 2, 13, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 18, 19, 20, 17, 21};
 static const char DB_PATH[] = "tk6.db";
 
-typedef struct {
-    char id[32];       // the scene node's
-    char row[32];      // the part row's
-    uint32_t asset;
-} Part;
-
-typedef struct {
-    char id[32];  // the scene node's
-    uint32_t asset, node;  // node: glb node index + 1
-} HiddenMesh;
-
-static Part parts[T6_FIGHTER_COUNT][PARTS_MAX];
-static int part_count[T6_FIGHTER_COUNT];
-static uint8_t texture_sets[T6_FIGHTER_COUNT][4];  // the loadout's colours, then the body's set
-static HiddenMesh hidden_meshes[T6_FIGHTER_COUNT][HIDDEN_MESHES_MAX];
-static int hidden_mesh_count[T6_FIGHTER_COUNT];
+static T6Outfit outfits[T6_FIGHTER_COUNT];
 static T6Visual visual;
 
 static struct {
@@ -54,75 +35,6 @@ static struct {
     OwTransform bones[T6_FIGHTER_COUNT][POSED_BONES];
     OwFx fx[FX_MAX];
 } block;
-
-uint32_t t6_asset_of(const unsigned char *path) {
-    return path ? ow_asset((OwStr){(uint32_t)strlen((const char *)path), (const char *)path}) : 0;
-}
-
-// A part row's glb, once per side.
-static void add_part(int side, const unsigned char *row, const unsigned char *file) {
-    for (int at = 0; at < part_count[side]; at++)
-        if (strcmp(parts[side][at].row, (const char *)row) == 0) return;
-    if (part_count[side] == PARTS_MAX) return;
-    Part *part = &parts[side][part_count[side]];
-    snprintf(part->row, sizeof part->row, "%s", (const char *)row);
-    snprintf(part->id, sizeof part->id, "%d:%s", side + 1, part->row);
-    part->asset = t6_asset_of(file);
-    if (part->asset) part_count[side]++;
-}
-
-// A body mesh a worn item covers, once per side.
-static void hide_body_mesh(int side, uint32_t node) {
-    const Part *body = &parts[side][0];
-    for (int at = 0; at < hidden_mesh_count[side]; at++)
-        if (hidden_meshes[side][at].node == node) return;
-    if (hidden_mesh_count[side] == HIDDEN_MESHES_MAX) return;
-    HiddenMesh *hidden = &hidden_meshes[side][hidden_mesh_count[side]++];
-    hidden->asset = body->asset;
-    hidden->node = node;
-    snprintf(hidden->id, sizeof hidden->id, "%s/%u", body->id, node);
-}
-
-// The body, the parts of the sim's worn slots, and the body meshes the worn items cover.
-// (hole tk6-mokujin-accessories :tags (tk6 importer look) :sev polish) Mokujin shows every accessory at once: which of his part meshes each move set shows (TK5's part_moveset_mesh) is not traced for TK6.
-static void load_parts(sqlite3 *db, int side, const T6ViewFighter *fighter) {
-    part_count[side] = hidden_mesh_count[side] = 0;
-    memcpy(texture_sets[side], fighter->loadout.colours, T6_COLOUR_CHANNELS);
-    texture_sets[side][BODY_CHANNEL] = 0;
-    bool scalp_hair = false;
-    sqlite3_stmt *rows;
-    if (sqlite3_prepare_v2(db, "SELECT id, file FROM part WHERE character = ?1 AND slot = 'body'", -1, &rows, NULL) != SQLITE_OK) return;
-    sqlite3_bind_text(rows, 1, fighter->loadout.character, -1, SQLITE_STATIC);
-    if (sqlite3_step(rows) == SQLITE_ROW) add_part(side, sqlite3_column_text(rows, 0), sqlite3_column_text(rows, 1));
-    sqlite3_finalize(rows);
-    if (part_count[side] == 0) return;
-    sqlite3_stmt *hidden;
-    const char *query = "SELECT part.id, part.file, item_part.scalp_hair FROM item JOIN item_part ON item_part.item = item.key "
-                        "LEFT JOIN part ON part.id = item_part.part WHERE item.rowid = ?1 AND item_part.number = ?2";
-    if (sqlite3_prepare_v2(db, query, -1, &rows, NULL) != SQLITE_OK) return;
-    query = "SELECT node FROM item_hidden_mesh JOIN item ON item.key = item_hidden_mesh.item WHERE item.rowid = ?1";
-    if (sqlite3_prepare_v2(db, query, -1, &hidden, NULL) != SQLITE_OK) {
-        sqlite3_finalize(rows);
-        return;
-    }
-    for (int slot = 0; slot < T6_WORN_SLOTS; slot++) {
-        const T6WornSlot *worn = &fighter->worn[slot];
-        if (!worn->item) continue;
-        sqlite3_reset(rows);
-        sqlite3_bind_int(rows, 1, worn->item);
-        sqlite3_bind_int(rows, 2, worn->part);
-        if (sqlite3_step(rows) == SQLITE_ROW) {
-            if (sqlite3_column_type(rows, 0) != SQLITE_NULL) add_part(side, sqlite3_column_text(rows, 0), sqlite3_column_text(rows, 1));
-            scalp_hair |= sqlite3_column_int(rows, 2) != 0;
-        }
-        sqlite3_reset(hidden);
-        sqlite3_bind_int(hidden, 1, worn->item);
-        while (sqlite3_step(hidden) == SQLITE_ROW) hide_body_mesh(side, (uint32_t)sqlite3_column_int(hidden, 0));
-    }
-    sqlite3_finalize(rows);
-    sqlite3_finalize(hidden);
-    if (scalp_hair) texture_sets[side][BODY_CHANNEL] = SCALP_HAIR_SET;
-}
 
 // What a side's move set loads (hands, face and camera shots); freed when a round brings another.
 static T6FileSet moveset_files[T6_FIGHTER_COUNT];
@@ -154,7 +66,7 @@ static bool movesets_changed(const T6View *view) {
 bool t6_scene_init(const T6View *view) {
     sqlite3 *db = ow_db_open(DB_PATH, sizeof DB_PATH - 1);
     if (!db) return false;
-    for (int side = 0; side < T6_FIGHTER_COUNT; side++) load_parts(db, side, &view->fighters[side]);
+    for (int side = 0; side < T6_FIGHTER_COUNT; side++) t6_outfit_load(db, side, &view->fighters[side].loadout, view->fighters[side].worn, &outfits[side]);
     t6_camera_init(db);
     load_movesets(db, view);
     t6_stage_init(db, view);
@@ -234,28 +146,15 @@ void t6_scene_send(const T6View *view, float seconds) {
     uint32_t fighter_nodes[T6_FIGHTER_COUNT] = {};  // a part node of each fighter, index + 1: effects follow its joints
     for (int side = 0; side < T6_FIGHTER_COUNT; side++) {
         pose_fighter(block.bones[side], &visual.fighter[side]);
-        if (part_count[side] > 0) fighter_nodes[side] = count + 1;
-        uint32_t fighter_bones = (uint32_t)(offsetof(typeof(block), bones) + side * sizeof block.bones[side]);
-        for (int at = 0; at < part_count[side]; at++) {
-            OwNode *node = &block.nodes[count++];
-            *node = (OwNode){
-                .asset = parts[side][at].asset,
-                .transform = PLACE_AT_ORIGIN,
-                .bone_count = POSED_BONES,
-                .bone_offset = fighter_bones,
-                .flags = (view->snap ? OW_NODE_NO_BLEND : 0) | (view->focus >= 0 && view->focus != side ? OW_NODE_HIDDEN : 0),
-                .class = OW_CLASS_GAMEPLAY,
-            };
-            memcpy(node->id, parts[side][at].id, sizeof node->id);
-            memcpy(node->texture_sets, texture_sets[side], sizeof node->texture_sets);
-        }
-        for (int at = 0; at < hidden_mesh_count[side]; at++) {
-            const HiddenMesh *hidden = &hidden_meshes[side][at];
-            OwNode *node = &block.nodes[count++];
-            *node = (OwNode){.asset = hidden->asset, .part = hidden->node, .bone_offset = fighter_bones, .flags = OW_NODE_HIDDEN,
-                             .class = OW_CLASS_GAMEPLAY};
-            memcpy(node->id, hidden->id, sizeof node->id);
-        }
+        if (outfits[side].part_count > 0) fighter_nodes[side] = count + 1;
+        OwNode template = {
+            .transform = PLACE_AT_ORIGIN,
+            .bone_count = POSED_BONES,
+            .bone_offset = (uint32_t)(offsetof(typeof(block), bones) + side * sizeof block.bones[side]),
+            .flags = (view->snap ? OW_NODE_NO_BLEND : 0) | (view->focus >= 0 && view->focus != side ? OW_NODE_HIDDEN : 0),
+            .class = OW_CLASS_GAMEPLAY,
+        };
+        count += t6_outfit_nodes(&outfits[side], template, &block.nodes[count], NODES_MAX - count);
     }
     OW_SCENE_SIZES(scene);
     scene->ambient = (OwColor){0.45f, 0.45f, 0.5f, 1};
