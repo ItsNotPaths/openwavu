@@ -12,7 +12,7 @@
 #include "sqlite3.h"
 
 enum Screen { SCREEN_MODE, SCREEN_FIGHTER, SCREEN_STAGE, SCREEN_MATCH, SCREEN_LOBBIES, SCREEN_PASSWORD, SCREEN_LOBBY, SCREEN_SETTINGS, SCREEN_MEMBERS, SCREENS };
-enum Mode { MODE_VERSUS_CPU, MODE_VERSUS, MODE_WATCH, MODE_ONLINE, MODE_EXIT, MODES };
+enum Mode { MODE_VERSUS_CPU, MODE_VERSUS, MODE_WATCH, MODE_ONLINE, MODE_CUSTOMIZE, MODE_EXIT, MODES };
 enum Action { ACTION_PICK_FIGHTER, ACTION_QUEUE, ACTION_WATCH, ACTION_SETTINGS, ACTION_PASSWORD, ACTION_KICK, ACTION_BAN, ACTION_LEAVE };
 enum { BOT_SIDE_1 = 1u << 0, BOT_SIDE_2 = 1u << 1 };  // ow_match_local bot_sides
 enum { MENU_PICK = OW_PAD_BUTTON_3 | OW_PAD_START, MENU_BACK = OW_PAD_BUTTON_4 | OW_PAD_BACK };
@@ -20,10 +20,11 @@ enum { ENTRIES_MAX = 64, COSTUMES_MAX = 256, ROWS_MAX = 80, LINES_MAX = 12, TEXT
 enum { PASSWORD_DIGITS = 4, DIGIT_VALUES = 10, SETTINGS_MAX = 32, NUMBER_STEPS = 100 };
 enum { RANDOM = -1 };  // a row's item for Random
 
-static const char *const MODE_NAMES[MODES] = {"VERSUS CPU", "VERSUS", "CPU VS CPU", "ONLINE", "EXIT"};
-static const uint32_t MODE_BOT_SIDES[MODES] = {BOT_SIDE_2, 0, BOT_SIDE_1 | BOT_SIDE_2, 0, 0};
+static const char *const MODE_NAMES[MODES] = {"VERSUS CPU", "VERSUS", "CPU VS CPU", "ONLINE", "CUSTOMIZE", "EXIT"};
+static const uint32_t MODE_BOT_SIDES[MODES] = {BOT_SIDE_2, 0, BOT_SIDE_1 | BOT_SIDE_2, 0, 0, 0};
 static const char *const CONNECTIONS[] = {"OFFLINE", "CONNECTING...", "ONLINE", "COULD NOT CONNECT"};
-static const char VERSUS[] = "versus";  // the pack.toml mode
+static const char VERSUS[] = "versus";  // the pack.toml modes
+static const char CUSTOMIZE[] = "customize";
 static const char DB_PATH[] = "tk6.db";
 static const char STAGE[] = "stage";    // the pack.toml param
 static const float TEXT_SCALE = 3;
@@ -200,6 +201,18 @@ static int stage_params(char *params, size_t size, int item) {
 // Versus: player 2 picks side 2. Otherwise player 1 picks both.
 static int player_of_screen(void) { return screen == SCREEN_FIGHTER && mode == MODE_VERSUS && side == 1 ? 1 : 0; }
 
+// An offline match of a pack.toml mode with the picks. Customize dresses side 1's pick (both sides get it).
+static void start_match(const char *mode_name, uint32_t mode_length, const char *params, uint32_t params_length) {
+    const T6Loadout *second = mode == MODE_CUSTOMIZE ? &picks[0] : &picks[1];
+    if (ow_match_local(mode_name, mode_length, MODE_BOT_SIDES[mode], &picks[0], sizeof picks[0], second, sizeof *second, params,
+                       params_length) != 0) {
+        snprintf(notice, sizeof notice, "the host refused the match");
+        return;
+    }
+    screen = SCREEN_MATCH;
+    match_ran = false;
+}
+
 static void build_mode(void) {
     list_begin("TEKKEN 6", "3: PICK");
     for (int line = 0; line < MODES; line++) row_add(MODE_NAMES[line], NULL, line);
@@ -252,7 +265,9 @@ static void step_fighter(uint32_t pressed) {
     snprintf(pick->character, sizeof pick->character, "%s", fighter->id);
     pick->costume = row->item == RANDOM ? 1 : (uint32_t)costume;
     pick_default_colours(pick);
-    if (mode == MODE_ONLINE) {
+    if (mode == MODE_CUSTOMIZE) {
+        start_match(CUSTOMIZE, sizeof CUSTOMIZE - 1, "", 0);
+    } else if (mode == MODE_ONLINE) {
         if (ow_ready(pick, sizeof *pick) != 0) snprintf(notice, sizeof notice, "the host refused the fighter");
         screen = SCREEN_LOBBY;
     } else if (side == 0) {
@@ -279,23 +294,17 @@ static void step_stage(uint32_t pressed) {
         else screen = SCREEN_LOBBY;
         return;
     }
-    int32_t asked = ow_match_local(VERSUS, sizeof VERSUS - 1, MODE_BOT_SIDES[mode], &picks[0], sizeof picks[0], &picks[1],
-        sizeof picks[1], params, (uint32_t)length);
-    if (asked != 0) {
-        snprintf(notice, sizeof notice, "the host refused the match");
-        return;
-    }
-    screen = SCREEN_MATCH;
-    match_ran = false;
+    start_match(VERSUS, sizeof VERSUS - 1, params, (uint32_t)length);
 }
 
 // The host starts an asked match before this module's next frame, so a match that never ran did not start.
 static void match_over(void) {
     if (!match_ran) snprintf(notice, sizeof notice, "the match did not start");
+    else if (mode == MODE_CUSTOMIZE) notice[0] = 0;
     else if (view.winner < 0) snprintf(notice, sizeof notice, "the match was a draw");
     else snprintf(notice, sizeof notice, "side %d won the match", view.winner + 1);
     side = 0;
-    screen = mode == MODE_ONLINE ? SCREEN_LOBBY : match_ran ? SCREEN_FIGHTER : SCREEN_STAGE;
+    screen = mode == MODE_ONLINE ? SCREEN_LOBBY : match_ran || mode == MODE_CUSTOMIZE ? SCREEN_FIGHTER : SCREEN_STAGE;
 }
 
 // --- online

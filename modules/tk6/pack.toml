@@ -6,6 +6,10 @@ main = "app.wasm"
 sim = "gameplay.wasm"
 presenter = "gamerender.wasm"
 
+[modes.customize]
+sim = "customize.wasm"
+presenter = "customize_render.wasm"
+
 [params.stage]
 kind = "text"
 default = "stage_00"

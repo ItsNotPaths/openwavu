@@ -17,6 +17,8 @@ PSARC :: "TEKKEN.psarc"
 GAMEPLAY_MODULE :: #load("../../../build/modules/tk6/gameplay.wasm", string)
 GAMERENDER_MODULE :: #load("../../../build/modules/tk6/gamerender.wasm", string)
 APP_MODULE :: #load("../../../build/modules/tk6/app.wasm", string)
+CUSTOMIZE_MODULE :: #load("../../../build/modules/tk6/customize.wasm", string)
+CUSTOMIZE_RENDER_MODULE :: #load("../../../build/modules/tk6/customize_render.wasm", string)
 STOCK_FRONT :: #load("../../../modules/tk6/front.owf", string)
 STOCK_MANIFEST :: #load("../../../modules/tk6/pack.toml", string)  // without version and [import], which an import adds
 
@@ -77,6 +79,8 @@ write_pack_files :: proc(stage: string, inputs: []string) -> (err: string) {
 		{"gameplay.wasm", GAMEPLAY_MODULE},
 		{"gamerender.wasm", GAMERENDER_MODULE},
 		{"app.wasm", APP_MODULE},
+		{"customize.wasm", CUSTOMIZE_MODULE},
+		{"customize_render.wasm", CUSTOMIZE_RENDER_MODULE},
 	}
 	if !make_dir(join(stage, "ui")) do return fmt.aprintf("cannot create ui")
 	for file in files {

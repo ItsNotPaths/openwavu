@@ -109,6 +109,9 @@ game_modules() {
 }
 game_modules tk5 build/modules/tk5
 game_modules tk6 build/modules/tk6
+game_module tk6 build/modules/tk6/customize.wasm "" modules/tk6/customize/{sim,shop}.c
+game_module tk6 build/modules/tk6/customize_render.wasm -Wl,--import-symbols modules/tk6/customize/{render,shop}.c \
+	modules/tk6/gamerender/outfit.c modules/tk6/gameplay/wear.c
 # The host's 3D shaders, SPIR-V; src/render embeds them.
 mkdir -p build/shaders
 for shader in src/render/shaders/*.vert src/render/shaders/*.frag; do
