@@ -28,8 +28,9 @@ sections :: proc(data: []byte, allocator := context.allocator) -> (out: [][]byte
 	return out, true
 }
 
-// Effect models (aura and rage glows) have an empty BONE section; section 9 holds their particles ("SPTX").
-is_effect_model :: proc(game: Game_Files, file: int) -> bool {
+// Models with an empty BONE section: the aura, rage and effect glows, and rigid ones (swords, guns, glasses, hats).
+// Section 9 holds their particles ("SPTX").
+is_boneless_model :: proc(game: Game_Files, file: int) -> bool {
 	HEAD :: 4 + 8 * (MODEL_BONES + 1)
 	head, read := read_file(game, file, HEAD, context.temp_allocator)
 	return read && len(head) == HEAD && tk5.be_u32(head, 8 + 8 * MODEL_BONES) == 0
