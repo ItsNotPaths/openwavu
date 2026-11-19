@@ -42,6 +42,7 @@ T6_Loadout :: struct {
 	character:  [32]u8,
 	costume:    u32,
 	shop_items: [23]u16,
+	colours:    [3]u8,
 }
 
 tk6_loadout_bytes :: proc(character: string) -> []byte {

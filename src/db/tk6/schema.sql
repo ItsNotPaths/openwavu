@@ -830,6 +830,7 @@ CREATE TABLE item_part (
 	kind      INTEGER NOT NULL,
 	file_slot INTEGER,           -- the character's part file slot; NULL: no model
 	part      TEXT,              -- its part row, when the model converted (not the boneless ones)
+	scalp_hair INTEGER NOT NULL, -- the body draws its hair-on-the-scalp texture set while it is worn
 	PRIMARY KEY (item, number)
 );
 
@@ -865,15 +866,13 @@ CREATE TABLE shop_item (
 	PRIMARY KEY (character, number)
 );
 
--- The texture set each material channel of the costume's parts draws (OwNode texture_sets): channels 0..2 the colour
--- palette, 3 the body model's own set.
-CREATE TABLE costume_texture_set (
-	character     TEXT NOT NULL,
-	costume       TEXT NOT NULL,
-	texture_set_0 INTEGER NOT NULL,
-	texture_set_1 INTEGER NOT NULL,
-	texture_set_2 INTEGER NOT NULL,
-	texture_set_3 INTEGER NOT NULL,
+-- A costume's default colours: the texture set of each part colour channel, what a loadout starts with.
+CREATE TABLE costume_colour (
+	character TEXT NOT NULL,
+	costume   TEXT NOT NULL,
+	colour_0  INTEGER NOT NULL,
+	colour_1  INTEGER NOT NULL,
+	colour_2  INTEGER NOT NULL,
 	PRIMARY KEY (character, costume),
 	FOREIGN KEY (character, costume) REFERENCES costume(character, id)
 );

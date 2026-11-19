@@ -262,7 +262,7 @@ import_costume :: proc(im: ^Import, character: tk6.Character, costume: int, firs
 	db.insert(w, "costume", id, name)
 	tk6_convert.write_costume_index(w, character, costume, name)
 	db.insert(w, "costume_voice", id, name, i64(character.number))
-	db.insert(w, "costume_texture_set", id, name, i64(worn.colours[0]), i64(worn.colours[1]), i64(worn.colours[2]), i64(worn.body_texture_set))
+	db.insert(w, "costume_colour", id, name, i64(worn.colours[0]), i64(worn.colours[1]), i64(worn.colours[2]))
 	body_part := body_part_id(character)
 	db.insert(w, "costume_part", id, name, body_part)
 	hidden := make(map[int]bool, context.temp_allocator)

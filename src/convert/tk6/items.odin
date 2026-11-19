@@ -28,7 +28,7 @@ write_items :: proc(w: ^db.Writer, character: tk6.Character, file: tk6.Item_File
 		for part, number in item.parts {
 			file_slot: db.Value = part.file_slot == tk6.NO_FILE_SLOT ? db.Null{} : i64(part.file_slot)
 			part_id: db.Value = slice.contains(converted, part.file_slot) ? item_part_id(character, part.file_slot) : db.Null{}
-			db.insert(w, "item_part", key, i64(number), i64(part.slot), i64(part.kind), file_slot, part_id)
+			db.insert(w, "item_part", key, i64(number), i64(part.slot), i64(part.kind), file_slot, part_id, i64(int(part.scalp_hair)))
 		}
 		number := 0
 		for rules, adds in ([2][]tk6.Item_Rule{item.removes, item.adds}) {

@@ -108,11 +108,10 @@ Effect_Row :: struct {
 	scene: int,  // in the part's library
 }
 
-// The parts a default costume (PLAYER_ONE, ...) wears on the body model, the body's texture set and the colours.
+// The parts a default costume (PLAYER_ONE, ...) wears on the body model, and the colours.
 Costume :: struct {
-	parts:            []Costume_Part,
-	body_texture_set: int,  // MODEL_TEXTURE_SETS set; SCALP_HAIR_SET when a part wants hair painted on the scalp
-	colours:          [COLOUR_CHANNELS]int,  // one palette for every part (Kazuya 1P: red gloves and footwraps)
+	parts:   []Costume_Part,
+	colours: [COLOUR_CHANNELS]int,  // one palette for every part (Kazuya 1P: red gloves and footwraps)
 }
 
 // The colours: every channel any free shop record of the costume sets (no two disagree over the roster). A character
@@ -125,7 +124,6 @@ read_costume :: proc(game: Game_Files, character: Character, costume: int, alloc
 		if item.costumes & (1 << uint(costume)) == 0 || len(item.parts) == 0 || item.parts[0].file_slot == NO_FILE_SLOT do continue
 		first := item.parts[0]
 		wear(&list, first.file_slot, item.hidden_meshes, allocator)
-		if first.scalp_hair do out.body_texture_set = SCALP_HAIR_SET
 	}
 	out.parts = list[:]
 	for record in file.shop {

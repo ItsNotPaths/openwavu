@@ -21,6 +21,8 @@ enum {
     STAGE_NODES_MAX = 256,  // layers and floor tiles
     NODES_MAX = T6_FIGHTER_COUNT * (PARTS_MAX + HIDDEN_MESHES_MAX) + STAGE_NODES_MAX,
     FX_MAX = 128,
+    BODY_CHANNEL = T6_COLOUR_CHANNELS,  // the body model's own sets: 1 paints hair on the scalp
+    SCALP_HAIR_SET = 1,
 };
 
 // glb joint -> skeleton B slot, joints 1..22; helpers keep their rest pose under their parent.
@@ -40,7 +42,7 @@ typedef struct {
 
 static Part parts[T6_FIGHTER_COUNT][PARTS_MAX];
 static int part_count[T6_FIGHTER_COUNT];
-static uint8_t texture_sets[T6_FIGHTER_COUNT][4];  // costume_texture_set: the colour palette, then the body's set
+static uint8_t texture_sets[T6_FIGHTER_COUNT][4];  // the loadout's colours, then the body's set
 static HiddenMesh hidden_meshes[T6_FIGHTER_COUNT][HIDDEN_MESHES_MAX];
 static int hidden_mesh_count[T6_FIGHTER_COUNT];
 static T6Visual visual;
@@ -85,6 +87,9 @@ static void hide_body_mesh(int side, uint32_t node) {
 // (hole tk6-mokujin-accessories :tags (tk6 importer look) :sev polish) Mokujin shows every accessory at once: which of his part meshes each move set shows (TK5's part_moveset_mesh) is not traced for TK6.
 static void load_parts(sqlite3 *db, int side, const T6ViewFighter *fighter) {
     part_count[side] = hidden_mesh_count[side] = 0;
+    memcpy(texture_sets[side], fighter->loadout.colours, T6_COLOUR_CHANNELS);
+    texture_sets[side][BODY_CHANNEL] = 0;
+    bool scalp_hair = false;
     sqlite3_stmt *rows;
     if (sqlite3_prepare_v2(db, "SELECT id, file FROM part WHERE character = ?1 AND slot = 'body'", -1, &rows, NULL) != SQLITE_OK) return;
     sqlite3_bind_text(rows, 1, fighter->loadout.character, -1, SQLITE_STATIC);
@@ -92,8 +97,8 @@ static void load_parts(sqlite3 *db, int side, const T6ViewFighter *fighter) {
     sqlite3_finalize(rows);
     if (part_count[side] == 0) return;
     sqlite3_stmt *hidden;
-    const char *query = "SELECT part.id, part.file FROM item JOIN item_part ON item_part.item = item.key "
-                        "JOIN part ON part.id = item_part.part WHERE item.rowid = ?1 AND item_part.number = ?2";
+    const char *query = "SELECT part.id, part.file, item_part.scalp_hair FROM item JOIN item_part ON item_part.item = item.key "
+                        "LEFT JOIN part ON part.id = item_part.part WHERE item.rowid = ?1 AND item_part.number = ?2";
     if (sqlite3_prepare_v2(db, query, -1, &rows, NULL) != SQLITE_OK) return;
     query = "SELECT node FROM item_hidden_mesh JOIN item ON item.key = item_hidden_mesh.item WHERE item.rowid = ?1";
     if (sqlite3_prepare_v2(db, query, -1, &hidden, NULL) != SQLITE_OK) {
@@ -106,23 +111,17 @@ static void load_parts(sqlite3 *db, int side, const T6ViewFighter *fighter) {
         sqlite3_reset(rows);
         sqlite3_bind_int(rows, 1, worn->item);
         sqlite3_bind_int(rows, 2, worn->part);
-        if (sqlite3_step(rows) == SQLITE_ROW) add_part(side, sqlite3_column_text(rows, 0), sqlite3_column_text(rows, 1));
+        if (sqlite3_step(rows) == SQLITE_ROW) {
+            if (sqlite3_column_type(rows, 0) != SQLITE_NULL) add_part(side, sqlite3_column_text(rows, 0), sqlite3_column_text(rows, 1));
+            scalp_hair |= sqlite3_column_int(rows, 2) != 0;
+        }
         sqlite3_reset(hidden);
         sqlite3_bind_int(hidden, 1, worn->item);
         while (sqlite3_step(hidden) == SQLITE_ROW) hide_body_mesh(side, (uint32_t)sqlite3_column_int(hidden, 0));
     }
     sqlite3_finalize(rows);
     sqlite3_finalize(hidden);
-    char costume[16];
-    snprintf(costume, sizeof costume, "%u", fighter->loadout.costume);
-    memset(texture_sets[side], 0, sizeof texture_sets[side]);
-    query = "SELECT texture_set_0, texture_set_1, texture_set_2, texture_set_3 FROM costume_texture_set WHERE character = ?1 AND costume = ?2";
-    if (sqlite3_prepare_v2(db, query, -1, &rows, NULL) != SQLITE_OK) return;
-    sqlite3_bind_text(rows, 1, fighter->loadout.character, -1, SQLITE_STATIC);
-    sqlite3_bind_text(rows, 2, costume, -1, SQLITE_STATIC);
-    if (sqlite3_step(rows) == SQLITE_ROW)
-        for (int channel = 0; channel < 4; channel++) texture_sets[side][channel] = (uint8_t)sqlite3_column_int(rows, channel);
-    sqlite3_finalize(rows);
+    if (scalp_hair) texture_sets[side][BODY_CHANNEL] = SCALP_HAIR_SET;
 }
 
 // What a side's move set loads (hands, face and camera shots); freed when a round brings another.

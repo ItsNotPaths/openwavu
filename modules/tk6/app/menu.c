@@ -16,7 +16,7 @@ enum Mode { MODE_VERSUS_CPU, MODE_VERSUS, MODE_WATCH, MODE_ONLINE, MODE_EXIT, MO
 enum Action { ACTION_PICK_FIGHTER, ACTION_QUEUE, ACTION_WATCH, ACTION_SETTINGS, ACTION_PASSWORD, ACTION_KICK, ACTION_BAN, ACTION_LEAVE };
 enum { BOT_SIDE_1 = 1u << 0, BOT_SIDE_2 = 1u << 1 };  // ow_match_local bot_sides
 enum { MENU_PICK = OW_PAD_BUTTON_3 | OW_PAD_START, MENU_BACK = OW_PAD_BUTTON_4 | OW_PAD_BACK };
-enum { ENTRIES_MAX = 64, ROWS_MAX = 80, LINES_MAX = 12, TEXT_MAX = 64, ROWS_SHOWN = 26 };
+enum { ENTRIES_MAX = 64, COSTUMES_MAX = 256, ROWS_MAX = 80, LINES_MAX = 12, TEXT_MAX = 64, ROWS_SHOWN = 26 };
 enum { PASSWORD_DIGITS = 4, DIGIT_VALUES = 10, SETTINGS_MAX = 32, NUMBER_STEPS = 100 };
 enum { RANDOM = -1 };  // a row's item for Random
 
@@ -35,6 +35,12 @@ typedef struct {
     int costumes;
 } Entry;
 
+typedef struct {
+    char character[T6_NAME_BYTES];
+    uint32_t costume;
+    uint8_t colours[T6_COLOUR_CHANNELS];
+} CostumeColours;
+
 // What a screen shows: a title, lines of state, and the rows the cursor picks from. item: the fighter, stage, lobby,
 // member, setting or action of the row.
 typedef struct {
@@ -51,6 +57,8 @@ static struct {
 
 static Entry fighters[ENTRIES_MAX], stages[ENTRIES_MAX];
 static int fighter_count, stage_count;
+static CostumeColours default_colours[COSTUMES_MAX];  // costume_colour
+static int default_colour_count;
 static enum Screen screen;
 static enum Mode mode;
 static int cursors[SCREENS];
@@ -82,12 +90,34 @@ static int load_entries(sqlite3 *db, const char *sql, Entry *entries) {
     return count;
 }
 
+static void load_default_colours(sqlite3 *db) {
+    sqlite3_stmt *rows;
+    if (sqlite3_prepare_v2(db, "SELECT character, costume, colour_0, colour_1, colour_2 FROM costume_colour", -1, &rows, NULL) != SQLITE_OK) return;
+    while (default_colour_count < COSTUMES_MAX && sqlite3_step(rows) == SQLITE_ROW) {
+        CostumeColours *entry = &default_colours[default_colour_count++];
+        snprintf(entry->character, sizeof entry->character, "%s", (const char *)sqlite3_column_text(rows, 0));
+        entry->costume = (uint32_t)sqlite3_column_int(rows, 1);
+        for (int channel = 0; channel < T6_COLOUR_CHANNELS; channel++) entry->colours[channel] = (uint8_t)sqlite3_column_int(rows, 2 + channel);
+    }
+    sqlite3_finalize(rows);
+}
+
+// The costume's default colours; none (set 0) when the db has no row.
+static void pick_default_colours(T6Loadout *pick) {
+    memset(pick->colours, 0, sizeof pick->colours);
+    for (int at = 0; at < default_colour_count; at++) {
+        const CostumeColours *entry = &default_colours[at];
+        if (entry->costume == pick->costume && strcmp(entry->character, pick->character) == 0) memcpy(pick->colours, entry->colours, sizeof pick->colours);
+    }
+}
+
 OW_EXPORT(ow_init) int32_t init(void) {
     sqlite3 *db = ow_db_open(DB_PATH, sizeof DB_PATH - 1);
     if (!db) return 1;
     fighter_count = load_entries(db,
         "SELECT id, name, (SELECT count(*) FROM costume WHERE costume.character = character.id) FROM character ORDER BY rowid", fighters);
     stage_count = load_entries(db, "SELECT id, name, 0 FROM stage ORDER BY rowid", stages);
+    load_default_colours(db);
     sqlite3_close(db);
     return fighter_count > 0 && stage_count > 0 ? 0 : 1;
 }
@@ -221,6 +251,7 @@ static void step_fighter(uint32_t pressed) {
     const Entry *fighter = entry_of(fighters, fighter_count, row->item);
     snprintf(pick->character, sizeof pick->character, "%s", fighter->id);
     pick->costume = row->item == RANDOM ? 1 : (uint32_t)costume;
+    pick_default_colours(pick);
     if (mode == MODE_ONLINE) {
         if (ow_ready(pick, sizeof *pick) != 0) snprintf(notice, sizeof notice, "the host refused the fighter");
         screen = SCREEN_LOBBY;
