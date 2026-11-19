@@ -1,5 +1,5 @@
 // Stock TK6 entry module (app.wasm): plain text list menus. Reads the pads and the host view, sends intents.
-// Offline: mode, a fighter for each side, stage, the match, then the fighters again. Online: the lobby list, a new
+// Offline: mode, a fighter and costume for each side, stage, the match, then the fighters again. Online: the lobby list, a new
 // lobby's stage or a lobby to join, then the lobby, where a seated player picks a fighter to ready.
 #include <SDL3/SDL.h>
 #include <math.h>
@@ -11,7 +11,7 @@
 #include "ow_db.h"
 #include "sqlite3.h"
 
-enum Screen { SCREEN_MODE, SCREEN_FIGHTER, SCREEN_STAGE, SCREEN_MATCH, SCREEN_LOBBIES, SCREEN_PASSWORD, SCREEN_LOBBY, SCREEN_SETTINGS, SCREEN_MEMBERS, SCREENS };
+enum Screen { SCREEN_MODE, SCREEN_FIGHTER, SCREEN_COSTUME, SCREEN_STAGE, SCREEN_MATCH, SCREEN_LOBBIES, SCREEN_PASSWORD, SCREEN_LOBBY, SCREEN_SETTINGS, SCREEN_MEMBERS, SCREENS };
 enum Mode { MODE_VERSUS_CPU, MODE_VERSUS, MODE_WATCH, MODE_ONLINE, MODE_CUSTOMIZE, MODE_EXIT, MODES };
 enum Action { ACTION_PICK_FIGHTER, ACTION_QUEUE, ACTION_WATCH, ACTION_SETTINGS, ACTION_PASSWORD, ACTION_KICK, ACTION_BAN, ACTION_LEAVE };
 enum { BOT_SIDE_1 = 1u << 0, BOT_SIDE_2 = 1u << 1 };  // ow_match_local bot_sides
@@ -30,6 +30,7 @@ static const char STAGE[] = "stage";    // the pack.toml param
 static const float TEXT_SCALE = 3;
 static const float LINE = 12;           // debug text line height, before the scale
 static const float VALUE_COLUMN = 300;  // before the scale
+static const float COSTUME_COLUMN = 200;  // where the costume list opens, before the scale
 
 typedef struct {
     char id[T6_NAME_BYTES], name[T6_NAME_BYTES];
@@ -49,12 +50,14 @@ typedef struct {
     int item;
 } Row;
 
-static struct {
+typedef struct {
     char title[TEXT_MAX], lines[LINES_MAX][TEXT_MAX * 2];
     Row rows[ROWS_MAX];
     int line_count, row_count;
     const char *hint;
-} list;
+} List;
+
+static List list, parent;  // parent: the fighter list, shown left of the costume list
 
 static Entry fighters[ENTRIES_MAX], stages[ENTRIES_MAX];
 static int fighter_count, stage_count;
@@ -63,7 +66,7 @@ static int default_colour_count;
 static enum Screen screen;
 static enum Mode mode;
 static int cursors[SCREENS];
-static int side, costume = 1;  // the side picking a fighter; the costume of the fighter under the cursor, 1..
+static int side, fighter_picked;  // the side picking a fighter; the fighter whose costume is being picked
 static T6Loadout picks[OW_SIDES];
 static uint32_t held[OW_SIDES], frames;
 static bool match_ran, was_joined, banning;
@@ -147,7 +150,32 @@ static const Row *row_picked(void) { return list.row_count > 0 ? &list.rows[curs
 
 static void text_at(float x, float y, const char *text) { SDL_RenderDebugText(ow_renderer(), x, y, text); }
 
-static void list_draw(void) {
+// An active list has the cursor, the notice and the hint; an inactive one only shows its pick.
+static void list_draw(const List *shown, float x, int cursor, bool active) {
+    SDL_Renderer *renderer = ow_renderer();
+    float y = 8;
+    SDL_SetRenderDrawColor(renderer, 255, 220, 80, active ? 255 : 150);
+    text_at(x, y, shown->title);
+    y += LINE * 1.5f;
+    SDL_SetRenderDrawColor(renderer, 170, 170, 180, 255);
+    for (int line = 0; line < shown->line_count; line++, y += LINE) text_at(x, y, shown->lines[line]);
+    if (shown->line_count) y += LINE / 2;
+    int first = SDL_clamp(cursor - ROWS_SHOWN / 2, 0, SDL_max(0, shown->row_count - ROWS_SHOWN));
+    for (int row = first; row < shown->row_count && row < first + ROWS_SHOWN; row++, y += LINE) {
+        bool lit = row == cursor;
+        SDL_SetRenderDrawColor(renderer, 255, 255, 255, lit ? 255 : active ? 150 : 70);
+        if (lit && active) text_at(x, y, ">");
+        text_at(x + 16, y, shown->rows[row].label);
+        text_at(x + VALUE_COLUMN, y, shown->rows[row].value);
+    }
+    if (!active) return;
+    SDL_SetRenderDrawColor(renderer, 255, 220, 80, 255);
+    text_at(x, y + LINE, notice);
+    SDL_SetRenderDrawColor(renderer, 120, 120, 130, 255);
+    if (shown->hint) text_at(x, y + LINE * 2.5f, shown->hint);
+}
+
+static void draw(void) {
     SDL_Renderer *renderer = ow_renderer();
     int width, height;
     SDL_GetRenderOutputSize(renderer, &width, &height);
@@ -155,25 +183,12 @@ static void list_draw(void) {
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
     SDL_RenderFillRect(renderer, &(SDL_FRect){0, 0, (float)width, (float)height});
     SDL_SetRenderScale(renderer, TEXT_SCALE, TEXT_SCALE);
-    float x = 8, y = 8;
-    SDL_SetRenderDrawColor(renderer, 255, 220, 80, 255);
-    text_at(x, y, list.title);
-    y += LINE * 1.5f;
-    SDL_SetRenderDrawColor(renderer, 170, 170, 180, 255);
-    for (int line = 0; line < list.line_count; line++, y += LINE) text_at(x, y, list.lines[line]);
-    if (list.line_count) y += LINE / 2;
-    int cursor = cursors[screen], first = SDL_clamp(cursor - ROWS_SHOWN / 2, 0, SDL_max(0, list.row_count - ROWS_SHOWN));
-    for (int row = first; row < list.row_count && row < first + ROWS_SHOWN; row++, y += LINE) {
-        bool lit = row == cursor;
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, lit ? 255 : 150);
-        if (lit) text_at(x, y, ">");
-        text_at(x + 16, y, list.rows[row].label);
-        text_at(x + VALUE_COLUMN, y, list.rows[row].value);
+    if (screen != SCREEN_COSTUME) {
+        list_draw(&list, 8, cursors[screen], true);
+        return;
     }
-    SDL_SetRenderDrawColor(renderer, 255, 220, 80, 255);
-    text_at(x, y + LINE, notice);
-    SDL_SetRenderDrawColor(renderer, 120, 120, 130, 255);
-    if (list.hint) text_at(x, y + LINE * 2.5f, list.hint);
+    list_draw(&parent, 8, cursors[SCREEN_FIGHTER], false);
+    list_draw(&list, 8 + COSTUME_COLUMN, cursors[SCREEN_COSTUME], true);
 }
 
 // --- params
@@ -199,7 +214,7 @@ static int stage_params(char *params, size_t size, int item) {
 // --- offline
 
 // Versus: player 2 picks side 2. Otherwise player 1 picks both.
-static int player_of_screen(void) { return screen == SCREEN_FIGHTER && mode == MODE_VERSUS && side == 1 ? 1 : 0; }
+static int player_of_screen(void) { return (screen == SCREEN_FIGHTER || screen == SCREEN_COSTUME) && mode == MODE_VERSUS && side == 1 ? 1 : 0; }
 
 // An offline match of a pack.toml mode with the picks. Customize dresses side 1's pick (both sides get it).
 static void start_match(const char *mode_name, uint32_t mode_length, const char *params, uint32_t params_length) {
@@ -238,32 +253,16 @@ static void build_fighter(void) {
     bool bot = mode != MODE_ONLINE && (MODE_BOT_SIDES[mode] & (1u << side));
     char title[TEXT_MAX];
     snprintf(title, sizeof title, "%s%s", mode == MODE_ONLINE ? "YOUR FIGHTER" : TITLES[side], bot ? " (CPU)" : "");
-    list_begin(title, "3: PICK   LEFT/RIGHT: COSTUME   4: BACK");
-    for (int fighter = 0; fighter < fighter_count; fighter++) {
-        char value[TEXT_MAX] = "";
-        if (fighter == cursors[SCREEN_FIGHTER] && fighters[fighter].costumes > 1) snprintf(value, sizeof value, "< COSTUME %d >", costume);
-        row_add(fighters[fighter].name, value, fighter);
-    }
+    list_begin(title, "3: PICK   4: BACK");
+    for (int fighter = 0; fighter < fighter_count; fighter++) row_add(fighters[fighter].name, NULL, fighter);
     row_add("RANDOM", NULL, RANDOM);
 }
 
-static void step_fighter(uint32_t pressed) {
-    const Row *row = row_picked();
-    int costumes = row->item == RANDOM ? 1 : SDL_max(fighters[row->item].costumes, 1);
-    if (pressed & (OW_PAD_UP | OW_PAD_DOWN)) costume = 1;
-    if (pressed & OW_PAD_LEFT) costume = (costume + costumes - 2) % costumes + 1;
-    if (pressed & OW_PAD_RIGHT) costume = costume % costumes + 1;
-    if (pressed & MENU_BACK) {
-        if (mode == MODE_ONLINE) screen = SCREEN_LOBBY;
-        else if (side == 1) side = 0;
-        else screen = SCREEN_MODE;
-        return;
-    }
-    if (!(pressed & MENU_PICK)) return;
+// The side's pick is done: the next side, the stage, the lobby or customize.
+static void pick_fighter(int fighter, uint32_t costume) {
     T6Loadout *pick = &picks[side];
-    const Entry *fighter = entry_of(fighters, fighter_count, row->item);
-    snprintf(pick->character, sizeof pick->character, "%s", fighter->id);
-    pick->costume = row->item == RANDOM ? 1 : (uint32_t)costume;
+    snprintf(pick->character, sizeof pick->character, "%s", fighters[fighter].id);
+    pick->costume = costume;
     pick_default_colours(pick);
     if (mode == MODE_CUSTOMIZE) {
         start_match(CUSTOMIZE, sizeof CUSTOMIZE - 1, "", 0);
@@ -275,6 +274,39 @@ static void step_fighter(uint32_t pressed) {
     } else {
         screen = SCREEN_STAGE;
     }
+}
+
+// Random takes costume 1; a fighter opens the costume list.
+static void step_fighter(uint32_t pressed) {
+    if (pressed & MENU_BACK) {
+        if (mode == MODE_ONLINE) screen = SCREEN_LOBBY;
+        else if (side == 1) side = 0;
+        else screen = SCREEN_MODE;
+        return;
+    }
+    if (!(pressed & MENU_PICK)) return;
+    int item = row_picked()->item;
+    if (item == RANDOM) {
+        pick_fighter(rand() % fighter_count, 1);
+        return;
+    }
+    fighter_picked = item;
+    cursors[SCREEN_COSTUME] = 0;
+    screen = SCREEN_COSTUME;
+}
+
+static void build_costume(void) {
+    list_begin("COSTUME", "3: PICK   4: BACK");
+    for (int costume = 1; costume <= SDL_max(fighters[fighter_picked].costumes, 1); costume++) {
+        char label[TEXT_MAX];
+        snprintf(label, sizeof label, "COSTUME %d", costume);
+        row_add(label, NULL, costume);
+    }
+}
+
+static void step_costume(uint32_t pressed) {
+    if (pressed & MENU_BACK) screen = SCREEN_FIGHTER;
+    else if (pressed & MENU_PICK) pick_fighter(fighter_picked, (uint32_t)row_picked()->item);
 }
 
 static void build_stage(void) {
@@ -536,6 +568,11 @@ static void build(void) {
     switch (screen) {
     case SCREEN_MODE: build_mode(); break;
     case SCREEN_FIGHTER: build_fighter(); break;
+    case SCREEN_COSTUME:
+        build_fighter();
+        parent = list;
+        build_costume();
+        break;
     case SCREEN_STAGE: build_stage(); break;
     case SCREEN_LOBBIES: build_lobbies(); break;
     case SCREEN_PASSWORD: build_password(); break;
@@ -558,6 +595,7 @@ static void step(uint32_t pressed) {
     switch (screen) {
     case SCREEN_MODE: step_mode(pressed); break;
     case SCREEN_FIGHTER: step_fighter(pressed); break;
+    case SCREEN_COSTUME: step_costume(pressed); break;
     case SCREEN_STAGE: step_stage(pressed); break;
     case SCREEN_LOBBIES: step_lobbies(pressed); break;
     case SCREEN_PASSWORD: step_password(pressed); break;
@@ -590,5 +628,5 @@ OW_EXPORT(ow_frame) void frame(float dt, uint32_t cmdbuf) {
     step(pressed[player_of_screen()]);
     was_joined = view.joined;
     build();
-    list_draw();
+    draw();
 }
