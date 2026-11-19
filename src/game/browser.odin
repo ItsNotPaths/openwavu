@@ -109,11 +109,11 @@ browser :: proc(b: ^Browser, u: ^ui.Ui) -> (import_picked: bool) {
 					if ui.list_row(u, clay.ID("Up"), "../", false) do b.next = strings.clone(parent)
 					continue
 				}
-				i := row - above
-				entry := b.entries[i]
+				index := row - above
+				entry := b.entries[index]
 				folder := entry.type == .Directory
 				name := folder ? fmt.tprintf("%s/", entry.name) : entry.name
-				if ui.list_row(u, clay.ID("Entry", u32(i)), name, slice.contains(b.picked[:], entry.fullpath)) {
+				if ui.list_row(u, clay.ID("Entry", u32(index)), name, slice.contains(b.picked[:], entry.fullpath)) {
 					if folder {
 						b.next = strings.clone(entry.fullpath)
 					} else {

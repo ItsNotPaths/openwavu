@@ -147,14 +147,15 @@ scroll :: proc(ui: ^Ui, id: clay.ElementId, padding: clay.Padding = {}, gap: u16
 // that matches the element's slot from last frame, which moves when the elements before it change.
 scroll_offset :: proc(ui: ^Ui, id: clay.ElementId) -> clay.Vector2 {
 	append(&ui.scrolling, id)
-	return ui.scrolls[id.id]
+	return ui.scrolls[id.id].position
 }
 
 // The rows of a list of fixed-height rows that are on screen in scroll container id. Clay has a cap on elements,
 // so a long list lays out only these, with row_spacer standing in for the rest.
 visible_rows :: proc(ui: ^Ui, id: clay.ElementId, count: int) -> (first, last: int) {
-	top := -ui.scrolls[id.id].y
-	height := ui.heights[id.id] if id.id in ui.heights else ui.size.y
+	scroll, laid_out := ui.scrolls[id.id]
+	top := -scroll.position.y
+	height := laid_out ? scroll.height : ui.size.y
 	first = clamp(int(top / ROW_HEIGHT), 0, count)
 	last = clamp(int((top + height) / ROW_HEIGHT) + 1, first, count)
 	return

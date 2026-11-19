@@ -26,6 +26,11 @@ Input :: struct {
 	pad:           bool,
 }
 
+Scroll :: struct {
+	position: clay.Vector2,
+	height:   f32,  // of the container
+}
+
 Ui :: struct {
 	renderer:  ^sdl.Renderer,
 	textures:  Textures,
@@ -39,8 +44,7 @@ Ui :: struct {
 	time:      f32,
 	focus:     clay.ElementId,
 	focusable: [dynamic]clay.ElementId,
-	scrolls:   map[u32]clay.Vector2,    // scroll positions, read before layout
-	heights:   map[u32]f32,             // scroll container heights, from last frame
+	scrolls:   map[u32]Scroll,          // last frame's scroll containers, read before layout
 	scrolling: [dynamic]clay.ElementId,  // scroll containers laid out this frame
 	memory:    []u8,
 }
@@ -62,7 +66,6 @@ destroy :: proc(ui: ^Ui) {
 	destroy_text(ui)
 	unbake(ui.textures)
 	delete(ui.scrolls)
-	delete(ui.heights)
 	delete(ui.scrolling)
 	delete(ui.motion)
 	delete(ui.typing.edits)
@@ -80,12 +83,10 @@ begin :: proc(ui: ^Ui, size: [2]f32, dt: f32) {
 	clay.UpdateScrollContainers(false, ui.input.wheel * WHEEL_SPEED, dt)
 	// Last frame's elements are still whole here; during layout their slots are reused.
 	clear(&ui.scrolls)
-	clear(&ui.heights)
 	for id in ui.scrolling {
 		data := clay.GetScrollContainerData(id)
 		if !data.found do continue
-		ui.scrolls[id.id] = data.scrollPosition^
-		ui.heights[id.id] = data.scrollContainerDimensions.height
+		ui.scrolls[id.id] = {data.scrollPosition^, data.scrollContainerDimensions.height}
 	}
 	clear(&ui.scrolling)
 	clay.BeginLayout()
