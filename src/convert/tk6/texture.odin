@@ -14,13 +14,18 @@ Texture_Set_Files :: struct {
 }
 
 // NTP3 texture -> DDS bytes: DXT blocks as stored, ARGB8 as RGBA8; a cube map keeps its six faces.
-texture_dds :: proc(t: tk6.Texture, allocator := context.allocator) -> (file: []byte, ok: bool) {
+texture_dds :: proc(texture: tk6.Texture, allocator := context.allocator) -> (file: []byte, ok: bool) {
+	BLOCK_FORMATS := [3]dds.Format{.BC1, .BC2, .BC3}  // NTP3 formats 0..2
+	blocks := texture.format < len(BLOCK_FORMATS)
 	pixels := make([dynamic]byte, context.temp_allocator)
-	for face in t.faces {
-		rgba := tk5.decode_rgba({width = t.width, height = t.height, format = t.format, data = face}, context.temp_allocator) or_return
-		append(&pixels, ..(t.format <= 2 ? face : rgba))
+	for face in texture.faces {
+		if blocks {
+			append(&pixels, ..face)
+			continue
+		}
+		rgba := tk5.decode_rgba({width = texture.width, height = texture.height, format = texture.format, data = face}, context.temp_allocator) or_return
+		append(&pixels, ..rgba)
 	}
-	FORMATS := [3]dds.Format{.BC1, .BC2, .BC3}
-	format := t.format <= 2 ? FORMATS[t.format] : dds.Format.RGBA8
-	return dds.encode(format, t.width, t.height, pixels[:], allocator, len(t.faces)), true
+	format := blocks ? BLOCK_FORMATS[texture.format] : dds.Format.RGBA8
+	return dds.encode(format, texture.width, texture.height, pixels[:], allocator, len(texture.faces)), true
 }

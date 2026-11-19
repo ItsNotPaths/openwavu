@@ -516,9 +516,9 @@ normalized :: proc(w: [][4]f32) -> [][4]f32 {
 @(private = "file")
 unit_tangents :: proc(tangents: [][4]f32) -> [][4]f32 {
 	out := make([][4]f32, len(tangents))
-	for tangent, i in tangents {
+	for tangent, index in tangents {
 		length := linalg.length(tangent.xyz)
-		out[i] = length > 1e-8 ? [4]f32{tangent.x / length, tangent.y / length, tangent.z / length, tangent.w} : {1, 0, 0, 1}
+		out[index] = length > 1e-8 ? [4]f32{tangent.x / length, tangent.y / length, tangent.z / length, tangent.w} : {1, 0, 0, 1}
 	}
 	return out
 }

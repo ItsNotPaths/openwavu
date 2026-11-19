@@ -104,8 +104,8 @@ read_nodes :: proc(scene: []byte, allocator := context.allocator) -> (nodes: []E
 		nodes[index].scale = vector(record, 0x28)
 		children := int(tk5.be_u32(record, 0x40))
 		if 0x80 + 4 * children > len(record) do return
-		for k in 0 ..< children {
-			child := int(tk5.be_u32(record, 0x80 + 4 * k))
+		for slot in 0 ..< children {
+			child := int(tk5.be_u32(record, 0x80 + 4 * slot))
 			if child < len(nodes) do nodes[child].parent = index
 		}
 	}
@@ -114,7 +114,6 @@ read_nodes :: proc(scene: []byte, allocator := context.allocator) -> (nodes: []E
 
 @(private = "file")
 read_element :: proc(record: []byte) -> Effect_Element {
-	f := proc(record: []byte, at: int) -> f32 {return tk5.be_f32(record, at)}
 	range := proc(record: []byte, at: int) -> Range {return {tk5.be_f32(record, at), tk5.be_f32(record, at + 4)}}
 	return {
 		kind = int(tk5.be_u32(record, 0x04)),
@@ -125,13 +124,13 @@ read_element :: proc(record: []byte) -> Effect_Element {
 		size_end = range(record, 0x28),
 		roll = range(record, 0x30),
 		roll_end = range(record, 0x38),
-		color = {f(record, 0x40), f(record, 0x50), f(record, 0x60), f(record, 0x70)},
-		color_end = {f(record, 0x48), f(record, 0x58), f(record, 0x68), f(record, 0x78)},
+		color = {tk5.be_f32(record, 0x40), tk5.be_f32(record, 0x50), tk5.be_f32(record, 0x60), tk5.be_f32(record, 0x70)},
+		color_end = {tk5.be_f32(record, 0x48), tk5.be_f32(record, 0x58), tk5.be_f32(record, 0x68), tk5.be_f32(record, 0x78)},
 		offset = range(record, 0x80),
 		speed = range(record, 0x88),
 		speed_end = range(record, 0x194),
 		fall = range(record, 0x90),
-		rise = {-f(record, 0xc8), f(record, 0xcc)},
+		rise = {-tk5.be_f32(record, 0xc8), tk5.be_f32(record, 0xcc)},
 		life = range(record, 0x98),
 		count = int(tk5.be_u32(record, 0xa8)),
 		pitch = range(record, 0xb0),

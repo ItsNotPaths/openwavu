@@ -34,7 +34,6 @@ import_shared_effects :: proc(im: ^Import, elf: []byte) {
 	}
 }
 
-// The library's flipbook frames as textures of owner and its meshes under folder; its scenes by name, ready to convert.
 @(private = "file")
 Library_Files :: struct {
 	library:   tk6.Effect_Library,
@@ -48,6 +47,7 @@ Scene_Files :: struct {
 	files: ^Library_Files,
 }
 
+// The library's flipbook frames as textures of owner and its meshes under folder; its scenes by name, ready to convert.
 @(private = "file")
 write_library :: proc(im: ^Import, owner, folder: string, library: tk6.Effect_Library) -> map[string]Scene_Files {
 	files := new(Library_Files, context.temp_allocator)
@@ -60,6 +60,11 @@ write_library :: proc(im: ^Import, owner, folder: string, library: tk6.Effect_Li
 @(private = "file")
 write_effect :: proc(im: ^Import, scene: Scene_Files, file: string) -> bool {
 	effect := tk6_convert.scene_effect(scene.scene, scene.files.library.elements, scene.files.flipbooks, scene.files.meshes, context.temp_allocator) or_return
+	return write_fx(im, effect, file)
+}
+
+@(private = "file")
+write_fx :: proc(im: ^Import, effect: fx.Effect, file: string) -> bool {
 	encoded, written := fx.write(effect, context.temp_allocator)
 	if !written || os.write_entire_file(join(im.root, file), encoded) != nil {
 		fail(im, "cannot write %s", file)
@@ -168,13 +173,13 @@ write_glow_trails :: proc(im: ^Import, character: tk6.Character, item: string, i
 		fail(im, "cannot create effects/%s", character.id)
 		return
 	}
+	data, read_data := read_file(im, tk6.part_file(character, part))
+	files, split := tk6.sections(data, context.temp_allocator)
+	if !read_data || !split || len(files) <= GLOW_TEXTURES do return
+	entries, split_entries := tk6.sections(files[GLOW_TEXTURES], context.temp_allocator)
+	if !split_entries do return
 	for trail, index in trails {
-		if trail.bone >= tk6.PART_BONE_FIRST do continue
-		data := read_file(im, tk6.part_file(character, part)) or_continue
-		files := tk6.sections(data, context.temp_allocator) or_continue
-		if len(files) <= GLOW_TEXTURES do continue
-		entries := tk6.sections(files[GLOW_TEXTURES], context.temp_allocator) or_continue
-		if trail.texture >= len(entries) do continue
+		if trail.bone >= tk6.PART_BONE_FIRST || trail.texture >= len(entries) do continue
 		list, read := tk6.read_ntp3(entries[trail.texture], context.temp_allocator)
 		if !read || len(list) == 0 do continue
 		key := u32(part << 16 | trail.texture)  // the frames carry hash 0
@@ -183,11 +188,7 @@ write_glow_trails :: proc(im: ^Import, character: tk6.Character, item: string, i
 		texture := write_textures(im, owner, textures)[key] or_continue
 		effect := tk6_convert.glow_trail_effect(trail, texture, context.temp_allocator)
 		file := fmt.tprintf("effects/%s/glow_%d_%d.fx", character.id, item_index, index)
-		encoded, written := fx.write(effect, context.temp_allocator)
-		if !written || os.write_entire_file(join(im.root, file), encoded) != nil {
-			fail(im, "cannot write %s", file)
-			continue
-		}
+		if !write_fx(im, effect, file) do continue
 		db.insert(&im.w, "item_glow_trail", item, i64(index), i64(trail.bone + 1), i64(trail.mode), file)
 	}
 }

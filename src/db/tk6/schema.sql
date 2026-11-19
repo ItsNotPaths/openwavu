@@ -781,7 +781,6 @@ CREATE TABLE costume_index (
 	FOREIGN KEY (character, costume) REFERENCES costume(character, id)
 );
 
--- Sound ids of the sim's cues (tk6decomp data.md "Sound"). A voice character is the character's file number.
 -- An item's glow trails (tk6decomp data.md "Glow trails"): a ribbon off a point of the fighter, shown while its mode holds.
 CREATE TABLE item_glow_trail (
 	item   TEXT NOT NULL REFERENCES item(key),
@@ -880,6 +879,7 @@ CREATE TABLE costume_colour (
 	FOREIGN KEY (character, costume) REFERENCES costume(character, id)
 );
 
+-- Sound ids of the sim's cues (tk6decomp data.md "Sound"). A voice character is the character's file number.
 CREATE TABLE costume_voice (
 	character TEXT NOT NULL,
 	costume   TEXT NOT NULL,

@@ -297,7 +297,7 @@ write_part :: proc(im: ^Import, owner, part, slot, skeleton_part: string, file: 
 // (hole tk6-colour-tint :tags (tk6 importer render) :sev polish) every colour set is saved as a full texture copy (textures 761M -> 2.9G with all parts); a tint the host applies per channel would replace the copies.
 channel_sets :: proc(im: ^Import, file: int, sections: [][]byte) -> (channels: [tk6.COLOUR_CHANNELS + 1][]tk6_convert.Textures) {
 	for channel in 0 ..< tk6.COLOUR_CHANNELS {
-		if file < 0 do break
+		if file < 0 do break  // the body: no colour files
 		sets := make([]tk6_convert.Textures, tk6.COLOUR_FILES * tk6.COLOUR_SETS, context.temp_allocator)
 		colour_sections: [][]byte
 		for &textures, colour in sets {
