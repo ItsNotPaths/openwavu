@@ -13,8 +13,8 @@
 #include "sqlite3.h"
 
 enum {
-    PARTS_MAX = 8,      // per fighter
-    HIDDEN_MESHES_MAX = 32,  // per fighter: part meshes its move set does not show
+    PARTS_MAX = 1 + T6_WORN_SLOTS,  // per fighter: the body and a part per worn slot
+    HIDDEN_MESHES_MAX = 64,  // per fighter: body meshes the worn items cover
     BODY_JOINTS = 23,   // glb joints 0..22: the root, then the body bones the sim's skeleton B moves
     FIRST_FINGER_JOINT = FIRST_FINGER_BONE + 25,  // glb joints 76..105 (BONE records 75..104) are A bones 51..80
     POSED_BONES = FIRST_FACE_JOINT + FACE_JOINTS,  // joints 23..75 and 106, 107 are left zero: they keep their rest pose
@@ -57,28 +57,68 @@ uint32_t t6_asset_of(const unsigned char *path) {
     return path ? ow_asset((OwStr){(uint32_t)strlen((const char *)path), (const char *)path}) : 0;
 }
 
-// The costume's part glbs, without the low detail ones.
-static void load_parts(sqlite3 *db, int side, const T6Loadout *loadout) {
+// A part row's glb, once per side.
+static void add_part(int side, const unsigned char *row, const unsigned char *file) {
+    for (int at = 0; at < part_count[side]; at++)
+        if (strcmp(parts[side][at].row, (const char *)row) == 0) return;
+    if (part_count[side] == PARTS_MAX) return;
+    Part *part = &parts[side][part_count[side]];
+    snprintf(part->row, sizeof part->row, "%s", (const char *)row);
+    snprintf(part->id, sizeof part->id, "%d:%s", side + 1, part->row);
+    part->asset = t6_asset_of(file);
+    if (part->asset) part_count[side]++;
+}
+
+// A body mesh a worn item covers, once per side.
+static void hide_body_mesh(int side, uint32_t node) {
+    const Part *body = &parts[side][0];
+    for (int at = 0; at < hidden_mesh_count[side]; at++)
+        if (hidden_meshes[side][at].node == node) return;
+    if (hidden_mesh_count[side] == HIDDEN_MESHES_MAX) return;
+    HiddenMesh *hidden = &hidden_meshes[side][hidden_mesh_count[side]++];
+    hidden->asset = body->asset;
+    hidden->node = node;
+    snprintf(hidden->id, sizeof hidden->id, "%s/%u", body->id, node);
+}
+
+// The body, the parts of the sim's worn slots, and the body meshes the worn items cover.
+// (hole tk6-mokujin-accessories :tags (tk6 importer look) :sev polish) Mokujin shows every accessory at once: which of his part meshes each move set shows (TK5's part_moveset_mesh) is not traced for TK6.
+static void load_parts(sqlite3 *db, int side, const T6ViewFighter *fighter) {
+    part_count[side] = hidden_mesh_count[side] = 0;
     sqlite3_stmt *rows;
-    const char *query = "SELECT part.id, part.file FROM costume_part JOIN part ON part.id = costume_part.part "
-                        "WHERE costume_part.character = ?1 AND costume_part.costume = ?2 AND part.slot != 'lod' ORDER BY part.id";
+    if (sqlite3_prepare_v2(db, "SELECT id, file FROM part WHERE character = ?1 AND slot = 'body'", -1, &rows, NULL) != SQLITE_OK) return;
+    sqlite3_bind_text(rows, 1, fighter->loadout.character, -1, SQLITE_STATIC);
+    if (sqlite3_step(rows) == SQLITE_ROW) add_part(side, sqlite3_column_text(rows, 0), sqlite3_column_text(rows, 1));
+    sqlite3_finalize(rows);
+    if (part_count[side] == 0) return;
+    sqlite3_stmt *hidden;
+    const char *query = "SELECT part.id, part.file FROM item JOIN item_part ON item_part.item = item.key "
+                        "JOIN part ON part.id = item_part.part WHERE item.rowid = ?1 AND item_part.number = ?2";
     if (sqlite3_prepare_v2(db, query, -1, &rows, NULL) != SQLITE_OK) return;
-    char costume[16];
-    snprintf(costume, sizeof costume, "%u", loadout->costume);
-    sqlite3_bind_text(rows, 1, loadout->character, -1, SQLITE_STATIC);
-    sqlite3_bind_text(rows, 2, costume, -1, SQLITE_STATIC);
-    while (part_count[side] < PARTS_MAX && sqlite3_step(rows) == SQLITE_ROW) {
-        Part *part = &parts[side][part_count[side]];
-        snprintf(part->row, sizeof part->row, "%s", (const char *)sqlite3_column_text(rows, 0));
-        snprintf(part->id, sizeof part->id, "%d:%s", side + 1, part->row);
-        part->asset = t6_asset_of(sqlite3_column_text(rows, 1));
-        if (part->asset) part_count[side]++;
+    query = "SELECT node FROM item_hidden_mesh JOIN item ON item.key = item_hidden_mesh.item WHERE item.rowid = ?1";
+    if (sqlite3_prepare_v2(db, query, -1, &hidden, NULL) != SQLITE_OK) {
+        sqlite3_finalize(rows);
+        return;
+    }
+    for (int slot = 0; slot < T6_WORN_SLOTS; slot++) {
+        const T6WornSlot *worn = &fighter->worn[slot];
+        if (!worn->item) continue;
+        sqlite3_reset(rows);
+        sqlite3_bind_int(rows, 1, worn->item);
+        sqlite3_bind_int(rows, 2, worn->part);
+        if (sqlite3_step(rows) == SQLITE_ROW) add_part(side, sqlite3_column_text(rows, 0), sqlite3_column_text(rows, 1));
+        sqlite3_reset(hidden);
+        sqlite3_bind_int(hidden, 1, worn->item);
+        while (sqlite3_step(hidden) == SQLITE_ROW) hide_body_mesh(side, (uint32_t)sqlite3_column_int(hidden, 0));
     }
     sqlite3_finalize(rows);
+    sqlite3_finalize(hidden);
+    char costume[16];
+    snprintf(costume, sizeof costume, "%u", fighter->loadout.costume);
     memset(texture_sets[side], 0, sizeof texture_sets[side]);
     query = "SELECT texture_set_0, texture_set_1, texture_set_2, texture_set_3 FROM costume_texture_set WHERE character = ?1 AND costume = ?2";
     if (sqlite3_prepare_v2(db, query, -1, &rows, NULL) != SQLITE_OK) return;
-    sqlite3_bind_text(rows, 1, loadout->character, -1, SQLITE_STATIC);
+    sqlite3_bind_text(rows, 1, fighter->loadout.character, -1, SQLITE_STATIC);
     sqlite3_bind_text(rows, 2, costume, -1, SQLITE_STATIC);
     if (sqlite3_step(rows) == SQLITE_ROW)
         for (int channel = 0; channel < 4; channel++) texture_sets[side][channel] = (uint8_t)sqlite3_column_int(rows, channel);
@@ -88,31 +128,9 @@ static void load_parts(sqlite3 *db, int side, const T6Loadout *loadout) {
 // What a side's move set loads (hands, face and camera shots); freed when a round brings another.
 static T6FileSet moveset_files[T6_FIGHTER_COUNT];
 
-// The part meshes hidden by default that the move set does not show (Mokujin's sword unless he runs Yoshimitsu's moves).
-static void load_hidden_meshes(sqlite3 *db, int side, const char *moveset) {
-    sqlite3_stmt *rows;
-    const char *query = "SELECT node FROM part_hidden_mesh WHERE part = ?1 "
-                        "AND node NOT IN (SELECT node FROM part_moveset_mesh WHERE part = ?1 AND character = ?2)";
-    hidden_mesh_count[side] = 0;
-    if (sqlite3_prepare_v2(db, query, -1, &rows, NULL) != SQLITE_OK) return;
-    for (int at = 0; at < part_count[side]; at++) {
-        const Part *part = &parts[side][at];
-        sqlite3_reset(rows);
-        sqlite3_bind_text(rows, 1, part->row, -1, SQLITE_STATIC);
-        sqlite3_bind_text(rows, 2, moveset, -1, SQLITE_STATIC);
-        while (hidden_mesh_count[side] < HIDDEN_MESHES_MAX && sqlite3_step(rows) == SQLITE_ROW) {
-            HiddenMesh *hidden = &hidden_meshes[side][hidden_mesh_count[side]++];
-            hidden->asset = part->asset;
-            hidden->node = (uint32_t)sqlite3_column_int(rows, 0);
-            snprintf(hidden->id, sizeof hidden->id, "%s/%u", part->id, hidden->node);
-        }
-    }
-    sqlite3_finalize(rows);
-}
-
 static char loaded_movesets[T6_FIGHTER_COUNT][T6_NAME_BYTES];
 
-// The hands, face, camera shots and hidden part meshes of each side's move set; again when a round brings another (Mokujin).
+// The hands, face and camera shots of each side's move set; again when a round brings another (Mokujin).
 static void load_movesets(sqlite3 *db, const T6View *view) {
     for (int side = 0; side < T6_FIGHTER_COUNT; side++) {
         const char *moveset = view->fighters[side].moveset;
@@ -125,7 +143,6 @@ static void load_movesets(sqlite3 *db, const T6View *view) {
         t6_load_hands(&visual.fighter[side].banks, db, moveset, t6_read_set_file, &moveset_files[side]);
         t6_load_faces(&visual.fighter[side].faces, db, moveset, t6_read_set_file, &moveset_files[side]);
         t6_camera_load(db, side, moveset, &moveset_files[side]);
-        load_hidden_meshes(db, side, moveset);
     }
 }
 
@@ -138,7 +155,7 @@ static bool movesets_changed(const T6View *view) {
 bool t6_scene_init(const T6View *view) {
     sqlite3 *db = ow_db_open(DB_PATH, sizeof DB_PATH - 1);
     if (!db) return false;
-    for (int side = 0; side < T6_FIGHTER_COUNT; side++) load_parts(db, side, &view->fighters[side].loadout);
+    for (int side = 0; side < T6_FIGHTER_COUNT; side++) load_parts(db, side, &view->fighters[side]);
     t6_camera_init(db);
     load_movesets(db, view);
     t6_stage_init(db, view);
