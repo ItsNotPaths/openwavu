@@ -184,6 +184,13 @@ Wet_Floor :: struct {
 	cube, reflection_mask: int,  // textures
 }
 
+// A material's extras texture_sets: the base color of each texture set of a channel. A scene node picks the set per
+// channel (OwNode texture_sets); set 0, or one past the list, is the material's own base color.
+Texture_Sets :: struct {
+	channel:  int,
+	textures: []int,
+}
+
 Texture_Info :: struct {index: int}
 // source: a PNG or JPEG image; a DDS one comes through MSFT_texture_dds.
 Texture :: struct {

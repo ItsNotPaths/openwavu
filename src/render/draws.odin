@@ -4,6 +4,7 @@ package render
 
 import "core:math/linalg"
 import "core:strings"
+import sdl "vendor:sdl3"
 import "../gltf"
 
 // Every shown glb node's meshes; models load on first use. Lives in allocator.
@@ -45,10 +46,10 @@ node_draws :: proc(draws: ^[dynamic]Draw, model: ^Model, node: ^Node, left_out: 
 	if swings != nil do swing(swings, node, model, node.bones, placed)
 	shared := Draw{tint = node.material.tint == 0 ? 1 : node.material.tint, scenery = node.class == .Scenery}
 	if node.part > 0 {
-		subtree_draws(draws, model, placed, int(node.part) - 1, left_out, shared, node.clip_time, allocator)
+		subtree_draws(draws, model, placed, int(node.part) - 1, left_out, shared, node.clip_time, node.texture_sets, allocator)
 		return
 	}
-	for root in model.roots do subtree_draws(draws, model, placed, root, left_out, shared, node.clip_time, allocator)
+	for root in model.roots do subtree_draws(draws, model, placed, root, left_out, shared, node.clip_time, node.texture_sets, allocator)
 }
 
 // Per glb node, placed by place: its rest pose under its parent, or the bone the scene gives its joint. A bone with a
@@ -74,8 +75,9 @@ transform_matrix :: proc(transform: Transform) -> matrix[4, 4]f32 {
 }
 
 // shared: the node's fields of every draw (tint, scenery). seconds: the scene node's clip time, the texture animations' clock.
+// texture_sets: the scene node's set per material channel.
 @(private = "file")
-subtree_draws :: proc(draws: ^[dynamic]Draw, model: ^Model, world: []matrix[4, 4]f32, index: int, left_out: []bool, shared: Draw, seconds: f32, allocator := context.temp_allocator) {
+subtree_draws :: proc(draws: ^[dynamic]Draw, model: ^Model, world: []matrix[4, 4]f32, index: int, left_out: []bool, shared: Draw, seconds: f32, texture_sets: [4]u8, allocator := context.temp_allocator) {
 	if left_out != nil && left_out[index] do return
 	model_node := model.nodes[index]
 	shared := shared
@@ -90,10 +92,20 @@ subtree_draws :: proc(draws: ^[dynamic]Draw, model: ^Model, world: []matrix[4, 4
 			draw.double_sided, draw.sort_bias = primitive.double_sided, model_node.sort_bias
 			draw.texture_scale, draw.texture_offset, draw.still_base, draw.water, draw.wet_floor = scale, offset, primitive.still_base, primitive.water, primitive.wet_floor
 			draw.illumination = primitive.illumination
+			draw.texture = set_texture(primitive, texture_sets)
 			append(draws, draw)
 		}
 	}
-	for child in model_node.children do subtree_draws(draws, model, world, child, left_out, shared, seconds, allocator)
+	for child in model_node.children do subtree_draws(draws, model, world, child, left_out, shared, seconds, texture_sets, allocator)
+}
+
+// The primitive's base color in the node's set of its channel; its own when the set is 0 or one it has not.
+@(private = "file")
+set_texture :: proc(primitive: Primitive, texture_sets: [4]u8) -> ^sdl.GPUTexture {
+	sets := primitive.texture_sets
+	if sets.channel < 0 || sets.channel >= len(texture_sets) do return primitive.texture
+	set := int(texture_sets[sets.channel])
+	return set > 0 && set < len(sets.textures) && sets.textures[set] != nil ? sets.textures[set] : primitive.texture
 }
 
 // Where the base color texture sits at seconds: uv * scale + offset. Cells step left to right, then down.

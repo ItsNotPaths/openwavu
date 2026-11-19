@@ -65,6 +65,7 @@ Node :: struct {
 	material:        Material,
 	flags:           bit_set[Node_Flag; u32],
 	class:           Node_Class,
+	texture_sets:    [4]u8,        // the texture set each material channel draws; 0 = its own
 }
 
 Fx :: struct {
@@ -145,6 +146,7 @@ read_scene :: proc(scene: ^Scene, block: []byte) -> (err: string) {
 			material = wire_node.material,
 			flags = wire_node.flags,
 			class = wire_node.class,
+			texture_sets = wire_node.texture_sets,
 		})
 	}
 	return
@@ -174,6 +176,7 @@ Wire_Node :: struct {
 	material:                Material,
 	flags:                   bit_set[Node_Flag; u32],
 	class:                   Node_Class,
+	texture_sets:            [4]u8,
 }
 
 // The u32 at byte at, or 0 past the end.
@@ -183,12 +186,20 @@ wire_size :: proc(block: []byte, at: int) -> u32 {
 	return u32((^u32le)(&block[at])^)
 }
 
-// size bytes at offset, as the pack built the record: a longer one is cut to T, and one shorter than T is refused.
+// How long T was in version 1; later fields of a shorter record stay 0.
+@(private = "file")
+version_one_size :: proc($T: typeid) -> u32 {
+	when T == Wire_Node do return u32(offset_of(Wire_Node, texture_sets))
+	else do return size_of(T)
+}
+
+// size bytes at offset, as the pack built the record: a longer one is cut to T, and one shorter than version 1 is refused.
 @(private = "file")
 read_record :: proc(out: ^$T, block: []byte, offset, size: u32, what: string) -> (err: string) {
-	if size < size_of(T) do return fmt.tprintf("%s is %d bytes, under the %d of version 1", what, size, size_of(T))
+	least := version_one_size(T)
+	if size < least do return fmt.tprintf("%s is %d bytes, under the %d of version 1", what, size, least)
 	if u64(offset) + u64(size) > u64(len(block)) do return fmt.tprintf("%s is outside the scene", what)
-	mem.copy(out, &block[offset], size_of(T))
+	mem.copy(out, &block[offset], int(min(size, size_of(T))))
 	return
 }
 

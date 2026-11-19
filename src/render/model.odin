@@ -48,6 +48,13 @@ Primitive :: struct {
 	water: Water,              // extras water
 	wet_floor: Wet_Floor,      // extras wet_floor
 	illumination: ^sdl.GPUTexture,  // extras illumination: a baked light map on the second UV set; nil: none
+	texture_sets: Texture_Sets,     // extras texture_sets
+}
+
+// The base color of each texture set of a channel; the scene node picks the set.
+Texture_Sets :: struct {
+	channel:  int,
+	textures: []^sdl.GPUTexture,
 }
 
 Model_Skin :: struct {
@@ -80,7 +87,10 @@ model_destroy :: proc(gpu: ^Gpu, model: ^Model) {
 		delete(node.children)
 	}
 	for primitives in model.meshes {
-		for primitive in primitives do mesh_destroy(gpu, primitive.mesh)
+		for primitive in primitives {
+			mesh_destroy(gpu, primitive.mesh)
+			delete(primitive.texture_sets.textures)
+		}
 		delete(primitives)
 	}
 	for skin in model.skins {
@@ -204,6 +214,7 @@ Material_Extras :: struct {
 	water: Maybe(gltf.Water),
 	wet_floor: Maybe(gltf.Wet_Floor),
 	illumination: Maybe(int),  // a texture: a baked light map on TEXCOORD_1, multiplying the base color in place of the scene lights
+	texture_sets: Maybe(gltf.Texture_Sets),
 }
 
 @(private = "file")
@@ -244,6 +255,7 @@ blend_state :: proc(blend: gltf.Blend) -> (state: Blend_State) {
 // Each vertex reads its attributes as floats (normalized integers too); joints need weights, weights need joints.
 @(private = "file")
 primitive_upload :: proc(gpu: ^Gpu, upload: Upload, assets: ^Assets, file: ^cgltf.data, source: ^cgltf.primitive, path: string) -> (out: Primitive, ok: bool) {
+	model_allocator := context.allocator  // what the primitive keeps; model_destroy frees it
 	context.allocator = context.temp_allocator
 	position := attribute(source, .position)
 	if position == nil do return
@@ -291,6 +303,10 @@ primitive_upload :: proc(gpu: ^Gpu, upload: Upload, assets: ^Assets, file: ^cglt
 			}
 		}
 		if map_index, has := extras.illumination.?; has do out.illumination = texture(gpu, upload, assets, file, map_index, path)
+		if sets, has := extras.texture_sets.?; has {
+			out.texture_sets = {channel = sets.channel, textures = make([]^sdl.GPUTexture, len(sets.textures), model_allocator)}
+			for index, set in sets.textures do out.texture_sets.textures[set] = texture(gpu, upload, assets, file, index, path)
+		}
 		if floor, has := extras.wet_floor.?; has {
 			out.wet_floor = {cube = texture(gpu, upload, assets, file, floor.cube, path, cube = true), reflection_mask = texture(gpu, upload, assets, file, floor.reflection_mask, path)}
 		}

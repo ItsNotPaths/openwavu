@@ -6,7 +6,7 @@
 
 #include <stdint.h>
 
-#define OW_SCENE_VERSION 1
+#define OW_SCENE_VERSION 2
 
 typedef struct { float x, y, z; } OwVec3;
 typedef struct { float x, y, z, w; } OwQuat;
@@ -70,6 +70,8 @@ typedef struct {
 	OwMaterial material;
 	uint32_t flags;          // OW_NODE_*
 	uint32_t class;          // OW_CLASS_*
+	uint8_t texture_sets[4]; // version 2: the texture set each material channel of the glb draws (extras texture_sets);
+	                         // 0, or one the material has not, is its own
 } OwNode;
 
 // One effect, played at an age; the host keeps no effect state.
