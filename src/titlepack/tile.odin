@@ -45,13 +45,14 @@ copy_saves :: proc(from: Title_Pack, to: string) {
 }
 
 // "1.10" after "1.9": dot-separated numbers compared as numbers, anything else as text.
-version_less :: proc(a, b: string) -> bool {
-	a_parts, b_parts := strings.split(a, ".", context.temp_allocator), strings.split(b, ".", context.temp_allocator)
-	for index in 0 ..< min(len(a_parts), len(b_parts)) {
-		a_number, a_is := strconv.parse_int(a_parts[index])
-		b_number, b_is := strconv.parse_int(b_parts[index])
-		if a_is && b_is && a_number != b_number do return a_number < b_number
-		if !(a_is && b_is) && a_parts[index] != b_parts[index] do return a_parts[index] < b_parts[index]
+version_less :: proc(first, second: string) -> bool {
+	first_parts, second_parts := strings.split(first, ".", context.temp_allocator), strings.split(second, ".", context.temp_allocator)
+	for index in 0 ..< min(len(first_parts), len(second_parts)) {
+		first_number, first_is_number := strconv.parse_int(first_parts[index])
+		second_number, second_is_number := strconv.parse_int(second_parts[index])
+		both_numbers := first_is_number && second_is_number
+		if both_numbers && first_number != second_number do return first_number < second_number
+		if !both_numbers && first_parts[index] != second_parts[index] do return first_parts[index] < second_parts[index]
 	}
-	return len(a_parts) < len(b_parts)
+	return len(first_parts) < len(second_parts)
 }

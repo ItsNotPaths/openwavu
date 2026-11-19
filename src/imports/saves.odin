@@ -25,33 +25,33 @@ save :: proc "c" (env: rawptr, caller: ^wasm.C_Caller, args: [^]wasm.Val, nargs:
 	return nil
 }
 
-// load(name, name_len, buf, cap) -> the full size, or a saves.Error; copies only when it fits.
+// load(name, name_len, buffer, capacity) -> the full size, or a saves.Error; copies only when it fits.
 @(private = "file")
 load :: proc "c" (env: rawptr, caller: ^wasm.C_Caller, args: [^]wasm.Val, nargs: uint, results: [^]wasm.Val, nresults: uint) -> ^wasm.C_Trap {
 	context = runtime.default_context()
 	memory := wasm.caller_memory(caller)
 	name, name_ok := wasm.span(memory, u32(args[0].of.i32), u32(args[1].of.i32))
-	buf, buf_ok := wasm.span(memory, u32(args[2].of.i32), u32(args[3].of.i32))
-	if !name_ok || !buf_ok do return wasm.trap("ow_load: an argument is outside the module's memory")
+	buffer, buffer_ok := wasm.span(memory, u32(args[2].of.i32), u32(args[3].of.i32))
+	if !name_ok || !buffer_ok do return wasm.trap("ow_load: an argument is outside the module's memory")
 	body, err := saves.load((^saves.Folder)(env)^, string(name))
-	results[0] = wasm.i64_val(err == .None ? fill(buf, body) : i64(err))
+	results[0] = wasm.i64_val(err == .None ? fill(buffer, body) : i64(err))
 	return nil
 }
 
-// list(prefix, prefix_len, buf, cap) -> the full size of the names, one per line; copies only when it fits.
+// list(prefix, prefix_len, buffer, capacity) -> the full size of the names, one per line; copies only when it fits.
 @(private = "file")
 list :: proc "c" (env: rawptr, caller: ^wasm.C_Caller, args: [^]wasm.Val, nargs: uint, results: [^]wasm.Val, nresults: uint) -> ^wasm.C_Trap {
 	context = runtime.default_context()
 	memory := wasm.caller_memory(caller)
 	prefix, prefix_ok := wasm.span(memory, u32(args[0].of.i32), u32(args[1].of.i32))
-	buf, buf_ok := wasm.span(memory, u32(args[2].of.i32), u32(args[3].of.i32))
-	if !prefix_ok || !buf_ok do return wasm.trap("ow_list: an argument is outside the module's memory")
+	buffer, buffer_ok := wasm.span(memory, u32(args[2].of.i32), u32(args[3].of.i32))
+	if !prefix_ok || !buffer_ok do return wasm.trap("ow_list: an argument is outside the module's memory")
 	lines := strings.builder_make(context.temp_allocator)
 	for name in saves.list((^saves.Folder)(env)^, string(prefix)) {
 		strings.write_string(&lines, name)
 		strings.write_byte(&lines, '\n')
 	}
-	results[0] = wasm.i64_val(fill(buf, lines.buf[:]))
+	results[0] = wasm.i64_val(fill(buffer, lines.buf[:]))
 	return nil
 }
 
@@ -66,7 +66,7 @@ remove :: proc "c" (env: rawptr, caller: ^wasm.C_Caller, args: [^]wasm.Val, narg
 }
 
 @(private = "file")
-fill :: proc(buf, bytes: []byte) -> i64 {
-	if len(bytes) <= len(buf) do copy(buf, bytes)
+fill :: proc(buffer, bytes: []byte) -> i64 {
+	if len(bytes) <= len(buffer) do copy(buffer, bytes)
 	return i64(len(bytes))
 }

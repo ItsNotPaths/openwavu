@@ -8,10 +8,10 @@ import "../src/saves"
 // A save comes back as the same bytes, lists by prefix, and is gone after delete.
 @(test)
 saves_round_trip :: proc(t: ^testing.T) {
-	dir := fmt.tprintf("build/%s", #procedure)
-	os.remove_all(dir)
-	defer os.remove_all(dir)
-	folder := saves.Folder{path = dir, id = "x", version = "1.2"}
+	folder_path := fmt.tprintf("build/%s", #procedure)
+	os.remove_all(folder_path)
+	defer os.remove_all(folder_path)
+	folder := saves.Folder{path = folder_path, id = "x", version = "1.2"}
 	outfit := []byte{1, 2, 3, '\n', 0}
 
 	testing.expect_value(t, saves.save(folder, "outfits/kazuya/red", outfit), saves.Error.None)
@@ -39,11 +39,11 @@ saves_names_stay_inside :: proc(t: ^testing.T) {
 // A version reads its own and older saves; a newer version's save is hidden and left alone.
 @(test)
 saves_newer_versions_hidden :: proc(t: ^testing.T) {
-	dir := fmt.tprintf("build/%s", #procedure)
-	os.remove_all(dir)
-	defer os.remove_all(dir)
-	older := saves.Folder{path = dir, id = "x", version = "1.9"}
-	newer := saves.Folder{path = dir, id = "x", version = "1.10"}
+	folder_path := fmt.tprintf("build/%s", #procedure)
+	os.remove_all(folder_path)
+	defer os.remove_all(folder_path)
+	older := saves.Folder{path = folder_path, id = "x", version = "1.9"}
+	newer := saves.Folder{path = folder_path, id = "x", version = "1.10"}
 	testing.expect_value(t, saves.save(older, "from_old", {1}), saves.Error.None)
 	testing.expect_value(t, saves.save(newer, "from_new", {2}), saves.Error.None)
 
