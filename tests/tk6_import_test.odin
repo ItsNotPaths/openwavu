@@ -37,6 +37,20 @@ tk6_pack :: proc(t: ^testing.T) -> (pack: string, ok: bool) {
 	return TK6_TEST_PACKS + "/" + tk6_importer.STOCK_PACK, testing.expect_value(t, tk6_import.error, "")
 }
 
+// modules/tk6/loadout.h
+T6_Loadout :: struct {
+	character:  [32]u8,
+	costume:    u32,
+	shop_items: [23]u16,
+}
+
+tk6_loadout_bytes :: proc(character: string) -> []byte {
+	loadout := new(T6_Loadout, context.temp_allocator)
+	copy(loadout.character[:], character)
+	loadout.costume = 1
+	return ([^]byte)(loadout)[:size_of(T6_Loadout)]
+}
+
 TK6_POSE_TOOL :: "build/tk6_pose_check"
 TK5_PACK :: "packs/tekken5dr"
 
@@ -114,7 +128,7 @@ tk6_import_plays_a_match :: proc(t: ^testing.T) {
 	params := make(map[string]string, context.temp_allocator)
 	params["stage"] = TK6_STAGE
 	params["round_time"] = "0"
-	w, err := sim.create(engine, module, &pack, params, {loadout_bytes("kazuya"), loadout_bytes("kazuya")}, 7)
+	w, err := sim.create(engine, module, &pack, params, {tk6_loadout_bytes("kazuya"), tk6_loadout_bytes("kazuya")}, 7)
 	if !testing.expect_value(t, err, "") do return
 	defer sim.destroy(w)
 	MATCH_FRAMES_MAX :: 60_000
@@ -154,7 +168,7 @@ tk6_roster_plays :: proc(t: ^testing.T) {
 	for character, number in tk6.CHARACTERS {
 		params := make(map[string]string, context.temp_allocator)
 		params["stage"] = stages[number % len(stages)].id
-		w, err := sim.create(engine, module, &pack, params, {loadout_bytes(character.id), loadout_bytes(character.id)}, 7)
+		w, err := sim.create(engine, module, &pack, params, {tk6_loadout_bytes(character.id), tk6_loadout_bytes(character.id)}, 7)
 		if !testing.expectf(t, err == "", "%s on %s: %s", character.id, params["stage"], err) do continue
 		defer sim.destroy(w)
 		for _ in 0 ..< FIGHT_FRAMES {

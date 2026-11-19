@@ -165,6 +165,10 @@ import_character :: proc(im: ^Import, character: tk6.Character, roster: []tk6.Ro
 	tk6_convert.write_body_rules(w, id, character.model)
 
 	for costume in COSTUMES do import_costume(im, character, costume, bone)
+	items, items_read := tk6.read_item_file(im.game, character, context.temp_allocator)
+	if !items_read do return fmt.tprintf("%s: item file did not read", id)
+	costumes := COSTUMES
+	tk6_convert.write_items(w, character, items, costumes[:])
 	return ""
 }
 

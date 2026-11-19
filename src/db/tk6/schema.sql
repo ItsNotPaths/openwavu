@@ -796,6 +796,78 @@ CREATE TABLE glow_trail (
 	FOREIGN KEY (character, costume) REFERENCES costume(character, id)
 );
 
+-- The categories of the item file (tk6decomp worn_parts.md 3): a fighter wears one item of each, and a shop pick
+-- replaces the item of its category.
+CREATE TABLE item_category (name TEXT PRIMARY KEY, code INTEGER NOT NULL UNIQUE);
+INSERT INTO item_category VALUES
+	('head', 0), ('glasses', 1), ('face', 2), ('etc_upper_body', 3), ('upper_body_inner', 4), ('upper_body_outer', 5),
+	('arms', 6), ('lower_body', 7), ('shoes', 8), ('etc_head', 9), ('back', 10), ('etc_lower_body', 11),
+	('waist_right', 12), ('waist_left', 13), ('effect', 14), ('general', 15), ('rage', 16), ('hair_base', 17),
+	('hair_front_left', 18), ('hair_front_right', 19), ('hair_front_both', 20), ('hair_back', 21), ('aura', 22);
+
+-- An item of a character's item file (tk6decomp worn_parts.md): what a default costume or a shop pick puts on the
+-- fighter. Stock rows sit in the file's order: a costume wears the last of its items in each category.
+CREATE TABLE item (
+	key           TEXT PRIMARY KEY,  -- <character>/<n>, n in file order
+	character     TEXT NOT NULL REFERENCES character(id),
+	name          TEXT NOT NULL,
+	family        INTEGER NOT NULL,  -- shared by the colour variants; slot rules name it
+	category      TEXT NOT NULL REFERENCES item_category(name),
+	hair_group    INTEGER NOT NULL,  -- a hair_back item must match the hair_base item's
+	empties_slots INTEGER NOT NULL DEFAULT 0  -- emblem items: their slots stay empty
+);
+
+CREATE TABLE costume_item (  -- the items a default costume wears
+	character TEXT NOT NULL,
+	costume   TEXT NOT NULL,
+	item      TEXT NOT NULL REFERENCES item(key),
+	PRIMARY KEY (character, costume, item),
+	FOREIGN KEY (character, costume) REFERENCES costume(character, id)
+);
+
+-- A part of an item: a model in one of the fighter's 72 slots, and its kind, what item moves ask about (requirements
+-- 0x13b..0x13d).
+CREATE TABLE item_part (
+	item      TEXT NOT NULL REFERENCES item(key),
+	number    INTEGER NOT NULL,
+	slot      INTEGER NOT NULL,  -- 0..71
+	kind      INTEGER NOT NULL,
+	file_slot INTEGER,           -- the character's part file slot; NULL: no model
+	PRIMARY KEY (item, number)
+);
+
+-- A slot rule of an item names a part of a worn item by family and slot: a remove rule holds it back, an add rule puts
+-- it back (FUN_0012a160).
+CREATE TABLE item_slot_rule (
+	item   TEXT NOT NULL REFERENCES item(key),
+	number INTEGER NOT NULL,
+	adds   INTEGER NOT NULL DEFAULT 0,
+	family INTEGER NOT NULL,
+	slot   INTEGER NOT NULL,
+	PRIMARY KEY (item, number)
+);
+
+CREATE TABLE item_hidden_mesh (  -- body meshes an item covers
+	item TEXT NOT NULL REFERENCES item(key),
+	mesh INTEGER NOT NULL,  -- the body model's mesh index
+	PRIMARY KEY (item, mesh)
+);
+
+-- The shop table: an item in some colours. A loadout picks by item number, as the game's save does; the colour
+-- variants share it. A colour cell sets that colour channel of the fighter, NULL leaves it.
+CREATE TABLE shop_item (
+	character   TEXT NOT NULL REFERENCES character(id),
+	number      INTEGER NOT NULL,  -- the record's place in the shop table
+	name        TEXT NOT NULL,
+	item_number INTEGER NOT NULL,
+	item        TEXT REFERENCES item(key),
+	price     INTEGER NOT NULL,
+	colour_0  INTEGER,
+	colour_1  INTEGER,
+	colour_2  INTEGER,
+	PRIMARY KEY (character, number)
+);
+
 CREATE TABLE costume_voice (
 	character TEXT NOT NULL,
 	costume   TEXT NOT NULL,
