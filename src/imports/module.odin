@@ -5,8 +5,8 @@ import "core:strings"
 import "../content"
 import "../wasm"
 
-// A pack module the host runs, in its own store, with the imports every module gets (content, log). The host defines
-// its role's imports on linker (sim, SDL), then calls module_start.
+// A pack module the host runs, in its own store, with the imports every module gets (content, log, saves). The host
+// defines its role's imports on linker (sim, SDL), then calls module_start.
 Module :: struct {
 	name:     string,  // its file, for logs
 	store:    wasm.Store,
@@ -21,6 +21,7 @@ module_create :: proc(engine: wasm.Engine, pack: ^content.Pack, name: string, me
 	m.store = wasm.store_create(engine, memory_cap)
 	m.linker = wasm.linker_create(engine)
 	if err = define_content(m.linker, pack); err == "" do err = define_log(m.linker, &m.name)
+	if err == "" do err = define_saves(m.linker, &pack.saves)
 	if err != "" {
 		module_destroy(m)
 		return nil, err

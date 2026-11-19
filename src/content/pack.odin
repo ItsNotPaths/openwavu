@@ -3,8 +3,10 @@ package content
 
 import "core:fmt"
 import "core:mem"
+import "core:path/filepath"
 import "core:strings"
 import "../db"
+import "../saves"
 import "../titlepack"
 
 DB_EXTENSION :: ".db"
@@ -12,6 +14,7 @@ DB_EXTENSION :: ".db"
 Pack :: struct {
 	files: titlepack.Pack_Files,
 	dbs:   map[string]^db.Sqlite,  // by path; in memory, so patches from the packs above can apply
+	saves: saves.Folder,  // the tile's saves
 }
 
 // A tar, or a stock pack's folder, over its bases: the stock folders its pack.toml names, the last one right under
@@ -20,6 +23,13 @@ open_pack :: proc(path: string) -> (p: Pack, ok: bool) {
 	p.files = titlepack.open_files(path) or_return
 	p.dbs = make(map[string]^db.Sqlite)
 	defer if !ok do close_pack(&p)
+	top_manifest := titlepack.read_file(p.files, titlepack.MANIFEST) or_return
+	top := titlepack.read_titlepack(string(top_manifest), context.temp_allocator) or_return
+	p.saves = {
+		path    = strings.clone(titlepack.saves_path(filepath.stem(path))),
+		id      = strings.clone(top.id),
+		version = strings.clone(top.version),
+	}
 	stack_bases(&p.files) or_return
 	layers := make([dynamic]^titlepack.Pack_Files, context.temp_allocator)
 	for layer := &p.files; layer != nil; layer = layer.below do inject_at(&layers, 0, layer)
@@ -69,6 +79,9 @@ stack_bases :: proc(files: ^titlepack.Pack_Files) -> (ok: bool) {
 close_pack :: proc(p: ^Pack) {
 	for _, handle in p.dbs do db.close_v2(handle)
 	delete(p.dbs)
+	delete(p.saves.path)
+	delete(p.saves.id)
+	delete(p.saves.version)
 	titlepack.close_files(&p.files)
 	p^ = {}
 }

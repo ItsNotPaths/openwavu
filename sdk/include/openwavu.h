@@ -202,7 +202,25 @@ OW_IMPORT(exposed_params) int32_t ow_exposed_params(OwParamInfo *params, uint32_
 OW_IMPORT(exposed_param_value) int32_t ow_exposed_param_value(uint32_t param, uint32_t value, char *buf, uint32_t buf_len);
 // A seated player's loadout for the next match of its lobby; -1 when too big.
 OW_IMPORT(ready) int32_t ow_ready(const void *loadout, uint32_t loadout_len);
-// (hole save-imports :tags (sdk game saves)) no ow_save_read or ow_save_write on the pack save, and no save header stamped with the pack id and version (docs/packs.md).
+
+// Saves: named blobs the host keeps for the pack (docs/packs.md, Saves). Every module may call them; a sim never should.
+// Names: letters, digits, _ - . and / between parts. A version sees saves of its own version and older ones.
+enum {
+	OW_SAVE_BAD_NAME = -1,
+	OW_SAVE_TOO_BIG = -2,  // over 64 MB
+	OW_SAVE_FULL = -3,     // the pack is over 1 GB or 100000 saves
+	OW_SAVE_NEWER = -4,    // written by a newer version of the pack
+	OW_SAVE_MISSING = -5,
+	OW_SAVE_DISK = -6,
+};
+// 0 or an OW_SAVE_* error. Replaces a save of the same name.
+OW_IMPORT(save) int32_t ow_save(const char *name, uint32_t name_len, const void *data, uint32_t len);
+// The full size, or an OW_SAVE_* error. Copies only when it fits in cap; cap 0 asks for the size.
+OW_IMPORT(load) int64_t ow_load(const char *name, uint32_t name_len, void *buf, uint32_t cap);
+// The names starting with prefix, one per line, sorted: the full size; copies only when it fits in cap.
+OW_IMPORT(list) int64_t ow_list(const char *prefix, uint32_t prefix_len, void *buf, uint32_t cap);
+// 0 or an OW_SAVE_* error.
+OW_IMPORT(delete) int32_t ow_delete(const char *name, uint32_t name_len);
 
 // Presentation exports. Outside rollback, once per rendered frame.
 
