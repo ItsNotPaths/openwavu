@@ -1,4 +1,4 @@
-// The item file as item, item_part, item_slot_rule, item_hidden_mesh, costume_item and shop_item rows
+// The item file as item, item_part, item_slot_rule, item_hidden_mesh, costume_item, shop_item and costume_colour rows
 // (tk6decomp docs/worn_parts.md). The sim wears from these at match start.
 package tk6_convert
 
@@ -54,5 +54,9 @@ write_items :: proc(w: ^db.Writer, character: tk6.Character, file: tk6.Item_File
 		colours: [tk6.COLOUR_CHANNELS]db.Value
 		for colour, channel in record.colours do colours[channel] = colour == tk6.NO_COLOUR ? db.Null{} : i64(colour)
 		db.insert(w, "shop_item", character.id, i64(number), record.name, i64(record.item_number), item, i64(record.price), colours[0], colours[1], colours[2])
+	}
+	for costume in costumes {
+		colours := tk6.default_colours(file, costume)
+		db.insert(w, "costume_colour", character.id, fmt.tprintf("%d", costume + 1), i64(colours[0]), i64(colours[1]), i64(colours[2]))
 	}
 }

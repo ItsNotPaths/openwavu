@@ -181,7 +181,7 @@ tk6_roster_plays :: proc(t: ^testing.T) {
 	}
 }
 
-// Every fighter's costume parts and the stage load in the host's model loader; the bodies and the stage with textures
+// Every fighter's body, the parts its default costumes' items name, and the stage load in the host's model loader; the bodies and the stage with textures
 // (some parts of Nancy and Azazel draw none).
 @(test)
 tk6_import_models_load :: proc(t: ^testing.T) {
@@ -201,7 +201,7 @@ tk6_import_models_load :: proc(t: ^testing.T) {
 	if !testing.expect_value(t, db.open_v2(database, &handle, db.OPEN_READWRITE, nil), db.OK) do return
 	stmt: ^db.Stmt
 	defer db.finalize(stmt)
-	PARTS :: "SELECT DISTINCT part.file, part.slot = 'body' FROM costume_part JOIN part ON part.id = costume_part.part WHERE part.slot != 'lod'"
+	PARTS :: "SELECT DISTINCT part.file, part.slot = 'body' FROM part WHERE slot = 'body' OR id IN (SELECT item_part.part FROM item_part JOIN costume_item USING (item))"
 	if !testing.expect_value(t, db.prepare_v2(handle, PARTS, -1, &stmt, nil), db.OK) do return
 	Model :: struct {
 		file:          string,

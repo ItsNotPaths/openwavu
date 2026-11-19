@@ -81,12 +81,6 @@ anim_container :: proc(game: Game_Files, motbin_index: int) -> (index: int, ok: 
 	return containers[ordinal], true
 }
 
-// A part the costume adds to the body model, and the body meshes it covers.
-Costume_Part :: struct {
-	slot:          int,
-	hidden_meshes: []int,
-}
-
 // A glow trail of a worn item (tk6decomp data.md "Glow trails"): the last ribbon points of a point on a bone.
 Glow_Trail :: struct {
 	bone:        int,     // BONE record
@@ -108,37 +102,13 @@ Effect_Row :: struct {
 	scene: int,  // in the part's library
 }
 
-// The parts a default costume (PLAYER_ONE, ...) wears on the body model, and the colours.
-Costume :: struct {
-	parts:   []Costume_Part,
-	colours: [COLOUR_CHANNELS]int,  // one palette for every part (Kazuya 1P: red gloves and footwraps)
-}
-
-// The colours: every channel any free shop record of the costume sets (no two disagree over the roster). A character
-// with no shop table keeps colour 0.
+// A default costume's colours (PLAYER_ONE, ...): every channel any free shop record of the costume sets (no two disagree
+// over the roster). A character with no shop table keeps colour 0.
 // (hole tk6-body-texture-sets :tags (tk6 importer look) :sev polish) only sets 0 and 1 are picked; Jin (8 sets) and Lei (4) pair them with something unread, and Xiaoyu's hair has no scalp flag though her set 1 paints hair.
-read_costume :: proc(game: Game_Files, character: Character, costume: int, allocator := context.allocator) -> (out: Costume, ok: bool) {
-	file := read_item_file(game, character, context.temp_allocator) or_return
-	list := make([dynamic]Costume_Part, allocator)
-	for item in file.items {
-		if item.costumes & (1 << uint(costume)) == 0 || len(item.parts) == 0 || item.parts[0].file_slot == NO_FILE_SLOT do continue
-		first := item.parts[0]
-		wear(&list, first.file_slot, item.hidden_meshes, allocator)
-	}
-	out.parts = list[:]
+default_colours :: proc(file: Item_File, costume: int) -> (colours: [COLOUR_CHANNELS]int) {
 	for record in file.shop {
 		if record.price != 0 || record.costume != costume do continue
-		for colour, channel in record.colours do if colour != NO_COLOUR do out.colours[channel] = int(colour)
+		for colour, channel in record.colours do if colour != NO_COLOUR do colours[channel] = int(colour)
 	}
-	return out, true
-}
-
-// Adds a part, or its hidden meshes to the part when another definition of the costume wears the same slot.
-@(private = "file")
-wear :: proc(list: ^[dynamic]Costume_Part, slot: int, hidden_meshes: []int, allocator := context.allocator) {
-	for &part in list do if part.slot == slot {
-		part.hidden_meshes = slice.concatenate([][]int{part.hidden_meshes, hidden_meshes}, allocator)
-		return
-	}
-	append(list, Costume_Part{slot, slice.clone(hidden_meshes, allocator)})
+	return
 }

@@ -166,7 +166,7 @@ import_character :: proc(im: ^Import, character: tk6.Character, roster: []tk6.Ro
 
 	first_mesh_node, body_written := import_body(im, character, bone)
 	if !body_written do return fmt.tprintf("%s: body model did not convert", id)
-	for costume in COSTUMES do import_costume(im, character, costume, first_mesh_node)
+	for costume in COSTUMES do import_costume(w, character, costume)
 	free_all(context.temp_allocator)
 	converted, items_read := import_item_parts(im, character)
 	defer delete(converted)
@@ -247,33 +247,14 @@ import_item_parts :: proc(im: ^Import, character: tk6.Character) -> (converted: 
 	return converted, true
 }
 
-// The costume's rows: its parts (converted by import_item_parts) and the body meshes they cover.
+// The costume's rows; what it wears is the sim's to work out from the item rows.
 // (hole tk6-costumes :tags (tk6 importer) :sev polish) only costume 1 is imported; the 2P parts are mapped.
 // (hole tk6-devil-jin-hair :tags (tk6 importer look) :sev polish) Devil Jin shows bald in play: his hair part is missing or wrong.
-import_costume :: proc(im: ^Import, character: tk6.Character, costume: int, first_mesh_node: int) {
-	w := &im.w
-	id := character.id
+import_costume :: proc(w: ^db.Writer, character: tk6.Character, costume: int) {
 	name := fmt.tprintf("%d", costume + 1)
-	worn, read := tk6.read_costume(im.game, character, costume, context.temp_allocator)
-	if !read {
-		fail(im, "%s: costume %s did not read", id, name)
-		return
-	}
-	db.insert(w, "costume", id, name)
+	db.insert(w, "costume", character.id, name)
 	tk6_convert.write_costume_index(w, character, costume, name)
-	db.insert(w, "costume_voice", id, name, i64(character.number))
-	db.insert(w, "costume_colour", id, name, i64(worn.colours[0]), i64(worn.colours[1]), i64(worn.colours[2]))
-	body_part := body_part_id(character)
-	db.insert(w, "costume_part", id, name, body_part)
-	hidden := make(map[int]bool, context.temp_allocator)
-	for part in worn.parts {
-		if tk6.is_boneless_model(im.game, tk6.part_file(character, part.slot)) do continue
-		for mesh in part.hidden_meshes do hidden[mesh] = true
-		db.insert(w, "costume_part", id, name, tk6_convert.item_part_id(character, part.slot))
-	}
-	meshes := slice.map_keys(hidden, context.temp_allocator) or_else nil
-	slice.sort(meshes)
-	for mesh in meshes do db.insert(w, "part_hidden_mesh", body_part, i64(first_mesh_node + mesh + 1))
+	db.insert(w, "costume_voice", character.id, name, i64(character.number))
 }
 
 // One model file as parts/<owner>/<part>.glb on its own skeleton (the body's bones, then its cloth joints), and its
