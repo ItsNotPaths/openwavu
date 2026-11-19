@@ -252,9 +252,12 @@ tk6_stage_textures_move :: proc(t: ^testing.T) {
 	if stage == nil do return
 	water, wet_floor := 0, 0
 	for mesh in stage.meshes do for primitive in mesh {
-		surface := primitive.water
-		if surface.ripples != nil && surface.moving_ripples != nil && surface.shine_mask != nil && surface.highlight_power > 0 do water += 1
-		if primitive.wet_floor.cube != nil && primitive.wet_floor.reflection_mask != nil do wet_floor += 1
+		switch surface in primitive.surface {
+		case render.Water:
+			if surface.moving_ripples != nil && surface.shine_mask != nil && surface.highlight_power > 0 do water += 1
+		case render.Wet_Floor:
+			if surface.reflection_mask != nil do wet_floor += 1
+		}
 	}
 	testing.expectf(t, water >= 6, "stage_00: %d water primitives", water)
 	testing.expectf(t, wet_floor == 1, "stage_00: %d wet floor primitives", wet_floor)

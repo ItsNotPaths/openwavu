@@ -45,8 +45,7 @@ Primitive :: struct {
 	double_sided: bool,        // false: back faces culled
 	reflection: Reflection,    // extras reflection = {texture, orientation, masked}
 	still_base: bool,          // extras still_base: the node's texture animation leaves the base color still
-	water: Water,              // extras water
-	wet_floor: Wet_Floor,      // extras wet_floor
+	surface: Surface,          // extras water or wet_floor
 	illumination: ^sdl.GPUTexture,  // extras illumination: a baked light map on the second UV set; nil: none
 	texture_sets: Texture_Sets,     // extras texture_sets
 }
@@ -293,7 +292,7 @@ primitive_upload :: proc(gpu: ^Gpu, upload: Upload, assets: ^Assets, file: ^cglt
 			return index >= 0 && index < len(file.textures) ? texture_of(gpu, upload, assets, file, &file.textures[index], path, cube) : nil
 		}
 		if water, has := extras.water.?; has {
-			out.water = {
+			surface := Water{
 				ripples = texture(gpu, upload, assets, file, water.ripples, path),
 				moving_ripples = texture(gpu, upload, assets, file, water.moving_ripples, path),
 				shine_mask = texture(gpu, upload, assets, file, water.shine_mask, path),
@@ -301,6 +300,7 @@ primitive_upload :: proc(gpu: ^Gpu, upload: Upload, assets: ^Assets, file: ^cglt
 				highlight_color = water.highlight_color,
 				highlight_power = water.highlight_power,
 			}
+			if surface.ripples != nil do out.surface = surface
 		}
 		if map_index, has := extras.illumination.?; has do out.illumination = texture(gpu, upload, assets, file, map_index, path)
 		if sets, has := extras.texture_sets.?; has {
@@ -308,7 +308,8 @@ primitive_upload :: proc(gpu: ^Gpu, upload: Upload, assets: ^Assets, file: ^cglt
 			for index, set in sets.textures do out.texture_sets.textures[set] = texture(gpu, upload, assets, file, index, path)
 		}
 		if floor, has := extras.wet_floor.?; has {
-			out.wet_floor = {cube = texture(gpu, upload, assets, file, floor.cube, path, cube = true), reflection_mask = texture(gpu, upload, assets, file, floor.reflection_mask, path)}
+			surface := Wet_Floor{cube = texture(gpu, upload, assets, file, floor.cube, path, cube = true), reflection_mask = texture(gpu, upload, assets, file, floor.reflection_mask, path)}
+			if surface.cube != nil do out.surface = surface
 		}
 		out.unlit = bool(material.unlit)
 		out.double_sided = bool(material.double_sided)

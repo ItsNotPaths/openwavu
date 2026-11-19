@@ -8,6 +8,7 @@ import "core:math/linalg"
 import "core:slice"
 import sdl "vendor:sdl3"
 import "../dds"
+import "../fx"
 
 COLOR_FORMAT :: sdl.GPUTextureFormat.R8G8B8A8_UNORM
 DISTORTION_FORMAT :: sdl.GPUTextureFormat.R16G16_FLOAT
@@ -59,19 +60,24 @@ Draw :: struct {
 	reflection: Reflection,
 	texture_scale, texture_offset: [2]f32,  // the node's moving texture: read at uv * scale + offset; scale 0 is 1
 	still_base: bool,  // the moving texture is not the base color
-	water: Water,
-	wet_floor: Wet_Floor,
+	surface: Surface,
 	illumination: ^sdl.GPUTexture,  // a baked light map on the second UV set, in place of the scene lights; nil: none
 }
 
-// A water surface's own textures and highlight (gltf.Water); ripples nil: not water, cube nil: a flat sky.
+// A draw with its own reflection: water or a wet floor; nil: neither.
+Surface :: union {
+	Water,
+	Wet_Floor,
+}
+
+// A water surface's own textures and highlight (gltf.Water); cube nil: a flat sky.
 Water :: struct {
 	ripples, moving_ripples, shine_mask, cube: ^sdl.GPUTexture,
 	highlight_color: [3]f32,
 	highlight_power: f32,
 }
 
-// A see-through wet floor's reflection (gltf.Wet_Floor); cube nil: not a wet floor.
+// A see-through wet floor's reflection (gltf.Wet_Floor).
 Wet_Floor :: struct {
 	cube, reflection_mask: ^sdl.GPUTexture,
 }
@@ -333,7 +339,7 @@ draw_3d :: proc(gpu: ^Gpu, command: ^sdl.GPUCommandBuffer, size: [2]u32, scene: 
 		distance:   f32,  // of its centre from the camera, less its sort bias
 	}
 	blended := make([dynamic]Blended, context.temp_allocator)
-	distorting := slice.any_of_proc(effects.quads[:], proc(quad: Fx_Quad) -> bool {return quad.distort})
+	distorting := slice.any_of_proc(effects.quads[:], proc(quad: Fx_Quad) -> bool {return quad.blend == .Distort})
 	for draw, index in draws {
 		if draw.distort {
 			distorting = true
@@ -398,9 +404,10 @@ draw_fx :: proc(pass: ^sdl.GPURenderPass, gpu: ^Gpu, quads: []Fx_Quad, distortin
 	vertices := sdl.GPUBufferBinding{gpu.fx_vertices, 0}
 	sdl.BindGPUVertexBuffers(pass, 0, &vertices, 1)
 	bound: ^sdl.GPUGraphicsPipeline
+	pipelines := [fx.Blend]^sdl.GPUGraphicsPipeline{.Alpha = gpu.fx_pipeline, .Add = gpu.fx_add_pipeline, .Distort = gpu.distort_quad_pipeline}
 	for quad in quads {
-		if quad.distort != distorting do continue
-		pipeline := distorting ? gpu.distort_quad_pipeline : quad.add ? gpu.fx_add_pipeline : gpu.fx_pipeline
+		if (quad.blend == .Distort) != distorting do continue
+		pipeline := pipelines[quad.blend]
 		if pipeline != bound do sdl.BindGPUGraphicsPipeline(pass, pipeline)
 		bound = pipeline
 		binding := sdl.GPUTextureSamplerBinding{quad.texture != nil ? quad.texture : gpu.white, gpu.sampler}
@@ -498,19 +505,25 @@ draw_one :: proc(command: ^sdl.GPUCommandBuffer, pass: ^sdl.GPURenderPass, gpu: 
 	scale := draw.texture_scale == 0 ? 1 : draw.texture_scale
 	block := Draw_Block{reflection_orientation = draw.reflection.orientation, joint_base = joint_base, still_base = draw.still_base ? 1 : 0, texture_place = {scale.x, scale.y, draw.texture_offset.x, draw.texture_offset.y}}
 	reflection: f32 = draw.reflection.texture == nil ? 0 : draw.reflection.masked ? 2 : 1
-	water, wet_floor := draw.water, draw.wet_floor
-	cube := wet_floor.cube != nil ? wet_floor.cube : water.cube
-	mask := wet_floor.cube != nil ? wet_floor.reflection_mask : water.shine_mask
 	material := Material{
 		tint = draw.tint, cutoff = draw.cutoff, scenery = draw.scenery ? 1 : 0, unlit = draw.unlit ? 1 : 0, blend = draw.blend ? 1 : 0, reflection = reflection, keep_below = draw.keep_below,
-		water = water.ripples != nil ? 1 : 0, highlight_power = water.highlight_power, highlight_color = {water.highlight_color.r, water.highlight_color.g, water.highlight_color.b, 0},
-		wet_floor = wet_floor.cube != nil ? 1 : 0, cube = cube != nil ? 1 : 0, illumination = draw.illumination != nil ? 1 : 0,
+		illumination = draw.illumination != nil ? 1 : 0,
 	}
+	ripples, moving_ripples, mask, cube: ^sdl.GPUTexture
+	switch surface in draw.surface {
+	case Water:
+		material.water, material.highlight_power, material.highlight_color = 1, surface.highlight_power, {surface.highlight_color.r, surface.highlight_color.g, surface.highlight_color.b, 0}
+		ripples, moving_ripples, mask, cube = surface.ripples, surface.moving_ripples, surface.shine_mask, surface.cube
+	case Wet_Floor:
+		material.wet_floor = 1
+		mask, cube = surface.reflection_mask, surface.cube
+	}
+	material.cube = cube != nil ? 1 : 0
 	sdl.PushGPUVertexUniformData(command, 1, &block, size_of(block))
 	sdl.PushGPUFragmentUniformData(command, 1, &material, size_of(material))
 	or_white :: proc(gpu: ^Gpu, texture: ^sdl.GPUTexture) -> sdl.GPUTextureSamplerBinding {return {texture != nil ? texture : gpu.white, gpu.sampler}}
 	bindings := [SCENE_SAMPLERS]sdl.GPUTextureSamplerBinding{
-		or_white(gpu, draw.texture), or_white(gpu, draw.reflection.texture), or_white(gpu, water.ripples), or_white(gpu, water.moving_ripples), or_white(gpu, mask),
+		or_white(gpu, draw.texture), or_white(gpu, draw.reflection.texture), or_white(gpu, ripples), or_white(gpu, moving_ripples), or_white(gpu, mask),
 		{cube != nil ? cube : gpu.white_cube, gpu.sampler}, or_white(gpu, draw.illumination),
 	}
 	sdl.BindGPUFragmentSamplers(pass, 0, &bindings[0], len(bindings))

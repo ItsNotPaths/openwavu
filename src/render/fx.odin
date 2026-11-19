@@ -17,8 +17,7 @@ Fx_Vertex :: struct {
 Fx_Quad :: struct {
 	first:    u32,
 	texture:  ^sdl.GPUTexture,
-	add:      bool,
-	distort:  bool,  // into the distortion target (fx.Blend.Distort)
+	blend:    fx.Blend,
 	distance: f32,  // from the camera, less the depth bias: drawn far to near
 }
 
@@ -149,10 +148,11 @@ facing_along :: proc(way: [3]f32) -> matrix[3, 3]f32 {
 	if forward == 0 do return 1
 	up := abs(forward.y) > 0.99 ? [3]f32{1, 0, 0} : [3]f32{0, 1, 0}
 	right := linalg.normalize(linalg.cross(up, forward))
+	rise := linalg.cross(forward, right)
 	return matrix[3, 3]f32{
-		right.x, linalg.cross(forward, right).x, forward.x,
-		right.y, linalg.cross(forward, right).y, forward.y,
-		right.z, linalg.cross(forward, right).z, forward.z,
+		right.x, rise.x, forward.x,
+		right.y, rise.y, forward.y,
+		right.z, rise.z, forward.z,
 	}
 }
 
@@ -216,7 +216,7 @@ ribbon_quads :: proc(out: ^Fx_Quads, element: ^fx.Element, anchors: ^Anchors) {
 				{right, {along, 1}, this_color},
 				{left, {along, 0}, this_color},
 			}
-			append(&out.quads, Fx_Quad{u32(len(out.vertices)), texture, element.blend == .Add, element.blend == .Distort, linalg.distance(position, camera.position) - element.depth_bias})
+			append(&out.quads, Fx_Quad{u32(len(out.vertices)), texture, element.blend, linalg.distance(position, camera.position) - element.depth_bias})
 			append(&out.vertices, corners[0], corners[1], corners[2], corners[0], corners[2], corners[3])
 		}
 		previous_left, previous_right, previous_color = left, right, this_color
@@ -340,7 +340,7 @@ camera_quad :: proc(out: ^Fx_Quads, camera: Camera, position: [3]f32, size, roll
 		{position + right + up, {1, 0}, color},
 		{position - right + up, {0, 0}, color},
 	}
-	append(&out.quads, Fx_Quad{u32(len(out.vertices)), texture, blend == .Add, blend == .Distort, linalg.distance(position, camera.position) - depth_bias})
+	append(&out.quads, Fx_Quad{u32(len(out.vertices)), texture, blend, linalg.distance(position, camera.position) - depth_bias})
 	append(&out.vertices, corners[0], corners[1], corners[2], corners[0], corners[2], corners[3])
 }
 

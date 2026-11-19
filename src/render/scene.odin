@@ -65,8 +65,10 @@ Node :: struct {
 	material:        Material,
 	flags:           bit_set[Node_Flag; u32],
 	class:           Node_Class,
-	texture_sets:    [4]u8,        // the texture set each material channel draws; 0 = its own
+	texture_sets:    Texture_Set_Picks,
 }
+
+Texture_Set_Picks :: [4]u8  // the texture set each material channel draws; 0 = its own (ow_scene.h OwNode.texture_sets)
 
 Fx :: struct {
 	effect, node, bone: u32,  // node: index + 1, 0 is a world point
@@ -176,7 +178,7 @@ Wire_Node :: struct {
 	material:                Material,
 	flags:                   bit_set[Node_Flag; u32],
 	class:                   Node_Class,
-	texture_sets:            [4]u8,
+	texture_sets:            Texture_Set_Picks,
 }
 
 // The u32 at byte at, or 0 past the end.

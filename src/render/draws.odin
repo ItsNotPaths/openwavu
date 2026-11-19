@@ -77,7 +77,7 @@ transform_matrix :: proc(transform: Transform) -> matrix[4, 4]f32 {
 // shared: the node's fields of every draw (tint, scenery). seconds: the scene node's clip time, the texture animations' clock.
 // texture_sets: the scene node's set per material channel.
 @(private = "file")
-subtree_draws :: proc(draws: ^[dynamic]Draw, model: ^Model, world: []matrix[4, 4]f32, index: int, left_out: []bool, shared: Draw, seconds: f32, texture_sets: [4]u8, allocator := context.temp_allocator) {
+subtree_draws :: proc(draws: ^[dynamic]Draw, model: ^Model, world: []matrix[4, 4]f32, index: int, left_out: []bool, shared: Draw, seconds: f32, texture_sets: Texture_Set_Picks, allocator := context.temp_allocator) {
 	if left_out != nil && left_out[index] do return
 	model_node := model.nodes[index]
 	shared := shared
@@ -90,7 +90,7 @@ subtree_draws :: proc(draws: ^[dynamic]Draw, model: ^Model, world: []matrix[4, 4
 			draw.mesh, draw.joints, draw.texture = primitive.mesh, joints, primitive.texture
 			draw.cutoff, draw.keep_below, draw.blend, draw.blend_state, draw.unlit, draw.reflection = primitive.cutoff, primitive.keep_below, primitive.blend, primitive.blend_state, primitive.unlit, primitive.reflection
 			draw.double_sided, draw.sort_bias = primitive.double_sided, model_node.sort_bias
-			draw.texture_scale, draw.texture_offset, draw.still_base, draw.water, draw.wet_floor = scale, offset, primitive.still_base, primitive.water, primitive.wet_floor
+			draw.texture_scale, draw.texture_offset, draw.still_base, draw.surface = scale, offset, primitive.still_base, primitive.surface
 			draw.illumination = primitive.illumination
 			draw.texture = set_texture(primitive, texture_sets)
 			append(draws, draw)
@@ -101,7 +101,7 @@ subtree_draws :: proc(draws: ^[dynamic]Draw, model: ^Model, world: []matrix[4, 4
 
 // The primitive's base color in the node's set of its channel; its own when the set is 0 or one it has not.
 @(private = "file")
-set_texture :: proc(primitive: Primitive, texture_sets: [4]u8) -> ^sdl.GPUTexture {
+set_texture :: proc(primitive: Primitive, texture_sets: Texture_Set_Picks) -> ^sdl.GPUTexture {
 	sets := primitive.texture_sets
 	if sets.channel < 0 || sets.channel >= len(texture_sets) do return primitive.texture
 	set := int(texture_sets[sets.channel])
