@@ -80,11 +80,11 @@ sdl_events_clear :: proc(set: ^Sdl_Set) {
 	set.next_event = 0
 }
 
-// Keeps a key or mouse event for the pack, in the renderer's coordinates. Events with host pointers in them (text
-// input, drops) are never kept.
+// Keeps a key, mouse or gamepad stick event for the pack, in the renderer's coordinates. Events with host pointers in
+// them (text input, drops) are never kept.
 sdl_event_keep :: proc(set: ^Sdl_Set, renderer: ^sdl.Renderer, event: sdl.Event) {
 	#partial switch event.type {
-	case .KEY_DOWN, .KEY_UP, .MOUSE_MOTION, .MOUSE_BUTTON_DOWN, .MOUSE_BUTTON_UP, .MOUSE_WHEEL:
+	case .KEY_DOWN, .KEY_UP, .MOUSE_MOTION, .MOUSE_BUTTON_DOWN, .MOUSE_BUTTON_UP, .MOUSE_WHEEL, .GAMEPAD_AXIS_MOTION:
 		event := event
 		_ = sdl.ConvertEventToRenderCoordinates(renderer, &event)
 		append(&set.events, event)
