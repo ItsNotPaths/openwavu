@@ -64,6 +64,7 @@ static void fighter_init(T6World *w, T6Fighter *f, uint32_t side) {
     f->chara_40 = picked->model;
     f->costume = picked->costume;
     f->costume_variant = picked->costume_variant;
+    memcpy(f->worn_kinds, picked->worn.kinds, sizeof f->worn_kinds);
     f->health = f->max_health = start_health(f->body_rules) << 16;  // 16.16 fixed point
     f->input.mode = T6_INPUT_LIVE;
     f->input.direction_held = T6_DIRECTION_N;
@@ -190,6 +191,7 @@ OW_EXPORT(ow_sim_state_size) uint32_t ow_sim_state_size(void) { return (uint32_t
 static void view_fighter(T6ViewFighter *out, uint32_t side) {
     const T6Fighter *f = &t6_match.fighters[side];
     out->loadout = t6_match_data.sides[side].loadout;
+    memcpy(out->worn, t6_match_data.sides[side].worn.slots, sizeof out->worn);
     uint32_t round = t6_match.world.round.round;
     memcpy(out->moveset, round_moveset(side, round ? round - 1 : 0)->character, sizeof out->moveset);
     out->health = f->health;

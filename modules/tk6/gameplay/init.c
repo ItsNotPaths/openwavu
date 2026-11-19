@@ -5,6 +5,7 @@
 
 #include "gameplay/bot.h"
 #include "gameplay/match.h"
+#include "gameplay/wear.h"
 #include "load.h"
 #include "ow_db.h"
 #include "pack_file.h"
@@ -60,6 +61,7 @@ static const char *load_side(sqlite3 *db, uint64_t seed, uint32_t side) {
     uint8_t chara;
     const char *failed = t6_load_character(db, character, &chara, &picked->model);
     if (!failed) failed = t6_load_costume(db, character, picked->loadout.costume, &picked->costume, &picked->costume_variant);
+    if (!failed) failed = t6_wear(db, &picked->loadout, &picked->worn);
     if (failed) return failed;
     char picks[ROUNDS_MAX][T6_NAME_BYTES];
     if (chara == T6_CHARA_NONE) failed = pick_rounds(db, seed, side, picks);

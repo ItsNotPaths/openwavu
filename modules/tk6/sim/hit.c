@@ -240,7 +240,7 @@ void t6_hit_records_clear(const T6World *w, T6Fighter *f) {
     }
 }
 
-// (hole tk6-effect-hitboxes :tags (tk6 sim effects) :sev gap) nothing fills world.effect_hitboxes (null), so the 89 code-0x32 moves (Azazel 16, Law 10, NANCY 5, Lee 4, one per character near frames 55..57) never hit and would read a null table here; TK6 keeps a list of effect hitboxes (FUN_001e66ec count, FUN_001e6698 entry), each one tested as spheres against the 14 hurtboxes by its kind (FUN_001d9d64, FUN_001d9d98, FUN_001d9f00), not TK5's two segments.
+// (hole tk6-effect-hitboxes :tags (tk6 sim effects) :sev gap) wrong premise: point code 0x32 is a worn part's point (special points block +0x78, part from property 0x8128), not this list, so the 89 code-0x32 moves are plain segments to a weapon point; the real list is item projectiles (property 0x8140, header props 0x8125..0x8133, 5 entries, tested every move as a last-to-this-frame segment), nothing spawns them; tk6decomp effect_hitboxes.md.
 const T6HitSegment *t6_effect_hitboxes(const T6EffectHitboxes *table, int32_t side, int32_t *count) {
     *count = table[side].count;  // hitboxes of the effect on this side
     return table[side].segment;

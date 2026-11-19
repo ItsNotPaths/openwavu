@@ -9,8 +9,9 @@
 #include "sim/skel.h"
 #include "sim/throw.h"
 #include "sim/world.h"
+#include "sim/worn.h"
 
-enum { T6_VIEW_VERSION = 12 };
+enum { T6_VIEW_VERSION = 13 };
 
 typedef struct {  // the fighter fields the presenter's hand poses read
     T6PoseProp right_pose, left_pose;  // the hand channel properties
@@ -55,6 +56,7 @@ typedef struct {  // the fighter fields the presenter's throw shots and hit zoom
 
 typedef struct {
     T6Loadout loadout;
+    T6WornSlot worn[T6_WORN_SLOTS];  // what each slot holds: the items to draw
     char moveset[T6_NAME_BYTES]; // the db character whose moves run this round (Mokujin takes another's)
     int32_t health, max_health;  // 16.16 fixed point
     bool in_rage;                // low health: rage glow and hand flames

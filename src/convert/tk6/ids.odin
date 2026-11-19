@@ -6,7 +6,7 @@ import tk5_convert "../tk5"
 
 // What a converter did with a TK6 number the sim has no exact match for. Counts are by the TK6 number.
 Fallback :: enum {
-	// (hole tk6-open-requirements :tags (tk6 sim) :sev gap) never true still: 0x13b..0x13d, 0x142 (218 versus uses, the item moves: count of worn parts whose record byte +9 is the kind of table 0x8f5164[param]; needs a part kind column, that table, the worn parts of the loadout and a sim count; the sim has default costumes only); the rest sit behind scenario tests or only in campaign sets (tk6decomp requirements.md "Open ids in versus").
+	// (hole tk6-open-requirements :tags (tk6 sim) :sev gap :needs tk6-effect-hitboxes) never true still: 0x142 (Lili's penguin count, the effect hitbox block +0x30, tk6decomp worn_parts.md 4); the rest sit behind scenario tests or only in campaign sets (tk6decomp requirements.md "Open ids in versus").
 	Requirement_Open,      // the state it reads has no sim field: never true
 	Requirement_Unknown,   // in no table: never true
 	Requirement_Campaign,  // a Scenario Campaign or object test: never true in versus
@@ -86,13 +86,30 @@ REQUIREMENT_COSTUME_PAIRS := [?]struct {tk6, sim, costume: u32}{
 	{0xb4, 350, 16}, {0xb5, 350, 18}, {0xb6, 351, 16}, {0xb7, 351, 18},
 }
 
+// Own (or the opponent) wears a part of a kind: sim id; the param becomes the kind (tk6decomp worn_parts.md 2).
+@(private, rodata)
+REQUIREMENT_WORN_KIND := [?]Pair{{0x13b, 370}, {0x13c, 371}, {0x13d, 372}}
+
+// Part kind of a worn-kind param (table 0x8f5164; the same number is an effect kind of property 0x8140).
+@(rodata)
+PART_KIND_OF_PARAM := [0x76]u8{
+	0x2c, 0x24, 0x4b, 0x34, 0x4d, 0x0a, 0x2a, 0x2b, 0x2d, 0x34, 0x34, 0x49, 0x29, 0x04, 0x4c, 0x02,
+	0x18, 0x29, 0x29, 0x34, 0x25, 0x47, 0x17, 0x07, 0x21, 0x34, 0x26, 0x35, 0x22, 0x55, 0x43, 0x2e,
+	0x44, 0x48, 0x29, 0x34, 0x29, 0x34, 0x29, 0x29, 0x23, 0x4d, 0x23, 0x3d, 0x3e, 0x3c, 0x2f, 0x54,
+	0x87, 0x88, 0x01, 0x3d, 0x3e, 0x3d, 0x3e, 0x3e, 0x3d, 0x3e, 0x3d, 0x7d, 0x34, 0x5f, 0x7c, 0x75,
+	0x72, 0x80, 0x81, 0x5e, 0x5f, 0x7a, 0x76, 0x34, 0x34, 0x34, 0x5c, 0x34, 0x73, 0x74, 0x5f, 0x7c,
+	0x5f, 0x6e, 0x5f, 0x6f, 0x34, 0x72, 0x5f, 0x5f, 0x5f, 0x5f, 0x5f, 0x5f, 0x5f, 0x6c, 0x7e, 0x5f,
+	0x62, 0x62, 0x62, 0x62, 0x62, 0x71, 0x77, 0x5f, 0x75, 0x5f, 0x5f, 0x5f, 0x5f, 0x69, 0x5f, 0x7b,
+	0x63, 0x6d, 0x6d, 0x6d, 0x6d, 0x90,
+}
+
 @(private, rodata)
 REQUIREMENT_CAMPAIGN := [?]u32{0x146, 0x147, 0x148, 0x149, 0x14a, 0x14b, 0x157, 0x158, 0x15b, 0x15c}
 
 // The state they read has no sim field (tk6decomp docs/requirements.md "Open ids in versus").
 @(private, rodata)
 REQUIREMENT_OPEN := [?]Run{
-	{0x30, 0x30, 0}, {0x65, 0x67, 0}, {0x96, 0x96, 0}, {0x120, 0x121, 0}, {0x13b, 0x13d, 0}, {0x142, 0x142, 0},
+	{0x30, 0x30, 0}, {0x65, 0x67, 0}, {0x96, 0x96, 0}, {0x120, 0x121, 0}, {0x142, 0x142, 0},
 	{0x14d, 0x156, 0}, {0x159, 0x15a, 0},
 }
 
@@ -114,6 +131,9 @@ requirement_of :: proc(id, parameter: u32, fallbacks: ^Fallbacks) -> (sim_id, si
 	}
 	for pair in REQUIREMENT_NEW do if pair.tk6 == id do return pair.sim, parameter
 	for pair in REQUIREMENT_COSTUME_PAIRS do if pair.tk6 == id do return pair.sim, pair.costume
+	for pair in REQUIREMENT_WORN_KIND do if pair.tk6 == id && int(parameter) < len(PART_KIND_OF_PARAM) {
+		return pair.sim, u32(PART_KIND_OF_PARAM[parameter])
+	}
 	if id == REQUIREMENT_LINK_TARGET do return parameter == 0 ? REQUIREMENT_ALWAYS : REQUIREMENT_NEVER, parameter
 	kind := Fallback.Requirement_Unknown
 	for campaign in REQUIREMENT_CAMPAIGN do if campaign == id do kind = .Requirement_Campaign

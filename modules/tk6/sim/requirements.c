@@ -725,6 +725,12 @@ static bool parts_swapped(Ask ask) {
 }
 static bool parts_not_swapped(Ask ask) { return !parts_swapped(ask); }
 
+// --- 370..372: worn part kinds (the item moves)
+
+static bool wears_kind(Ask ask) { return t6_wears_kind(ask.f->worn_kinds, ask.param); }
+static bool wears_no_kind(Ask ask) { return !wears_kind(ask); }
+static bool either_wears_kind(Ask ask) { return wears_kind(ask) || t6_wears_kind(ask.opponent->worn_kinds, ask.param); }
+
 static const Row REQUIREMENTS[T6_REQUIREMENT_COUNT] = {
     [0] = {always}, [1] = {landed},
     // 2..33: throws
@@ -883,6 +889,7 @@ static const Row REQUIREMENTS[T6_REQUIREMENT_COUNT] = {
     [367] = {attack_facing_unless_harmless, .argument = OPP_FACING, .levels = LEVELS_LOW},
     [368] = {attack_facing_unless_harmless, .argument = OPP_FACING, .levels = LEVELS_HIGH_MID},
     [REQ_WALL_BREAK_FIRED] = {wall_break_fired},
+    [REQ_WEARS_KIND] = {wears_kind}, [REQ_WEARS_NO_KIND] = {wears_no_kind}, [REQ_EITHER_WEARS_KIND] = {either_wears_kind},
 };
 
 bool t6_requirement(T6World *w, const T6Requirement *req, T6Fighter *f, const T6Fighter *opponent) {
