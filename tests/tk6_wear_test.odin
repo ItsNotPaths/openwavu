@@ -44,7 +44,14 @@ wear :: proc(t: ^testing.T, database, character: string, shop_items: ..string) -
 		fields := strings.fields(line, context.temp_allocator)
 		if len(fields) == 0 do continue
 		switch fields[0] {
-		case "slot": out.file_slots[number(fields[1])] = number(fields[2])
+		case "slot":
+			slot, file_slot: int
+			for field in fields[1:] {
+				name, _, value := strings.partition(field, "=")
+				if name == "slot" do slot = number(value)
+				if name == "file_slot" do file_slot = number(value)
+			}
+			out.file_slots[slot] = file_slot
 		case "kinds": for kind in fields[1:] do out.kinds[number(kind)] = true
 		}
 	}

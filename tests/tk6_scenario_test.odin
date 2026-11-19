@@ -17,20 +17,44 @@ TK6_SCENARIO_TOOL :: "build/tk6_scenario"
 // kazuya/move/592: the electric, the crouch-dash start's df+2 (tk6_convert_test finds it from the f, n, d, df+2 chain).
 KAZUYA_ELECTRIC :: 592
 
-// One side in one frame.
+// One state, place or trace line of the scenario tool.
+Scenario_Frame :: struct {
+	frame, level: int,
+	sides:        [2]Scenario_Side,
+}
+
 Scenario_Side :: struct {
-	move, bounds, health, level: int,  // level: the stage's floor level, the same on both sides
-	air_window:                  bool,
-	height:                      f32,
+	move, bounds, health:       int,
+	air_window:                 bool,
+	x, z, height, body, facing: f32,  // height: the fighter's y; body: the body's (bone 0) y
 }
 
 // The frames of each "mark" block in turn; block 0 is the frames before the first mark.
-Scenario_Run :: [dynamic][dynamic][2]Scenario_Side
+Scenario_Run :: [dynamic][dynamic]Scenario_Frame
 
+// A tool line, read by its names.
 @(private = "file")
-whole_number :: proc(text: string) -> int {
-	value, _ := strconv.parse_int(text)
-	return value
+scenario_values :: proc(line: string) -> (frame: Scenario_Frame) {
+	side := 0
+	for field in strings.fields(line, context.temp_allocator) {
+		name, _, text := strings.partition(field, "=")
+		value, _ := strconv.parse_f32(text)
+		switch name {
+		case "frame": frame.frame = int(value)
+		case "level": frame.level = int(value)
+		case "side": side = int(value) - 1
+		case "move": frame.sides[side].move = int(value)
+		case "bounds": frame.sides[side].bounds = int(value)
+		case "health": frame.sides[side].health = int(value)
+		case "air_window": frame.sides[side].air_window = value != 0
+		case "x": frame.sides[side].x = value
+		case "z": frame.sides[side].z = value
+		case "y": frame.sides[side].height = value
+		case "body": frame.sides[side].body = value
+		case "facing": frame.sides[side].facing = value
+		}
+	}
+	return
 }
 
 @(private = "file")
@@ -66,19 +90,10 @@ run_scenario :: proc(t: ^testing.T, script: string, stage := "stage_00") -> (run
 	if !testing.expect(t, build_scenario_tool(), "tests/ref/tk6_scenario.c did not build") do return
 	stdout := run_tool(t, pack, stage, script) or_return
 	run.allocator = context.temp_allocator
-	append(&run, make([dynamic][2]Scenario_Side, context.temp_allocator))
+	append(&run, make([dynamic]Scenario_Frame, context.temp_allocator))
 	for line in strings.split_lines(string(stdout), context.temp_allocator) {
-		fields := strings.fields(line, context.temp_allocator)
-		if len(fields) > 0 && fields[0] == "mark" do append(&run, make([dynamic][2]Scenario_Side, context.temp_allocator))
-		if len(fields) != 17 || fields[0] != "state" do continue
-		frame: [2]Scenario_Side
-		for side in 0 ..< 2 {
-			at := 3 + 7 * side
-			height, _ := strconv.parse_f32(fields[at + 6])
-			frame[side] = {move = whole_number(fields[at]), bounds = whole_number(fields[at + 2]), level = whole_number(fields[2]),
-				air_window = fields[at + 3] == "1", health = whole_number(fields[at + 4]), height = height}
-		}
-		append(&run[len(run) - 1], frame)
+		if strings.has_prefix(line, "mark") do append(&run, make([dynamic]Scenario_Frame, context.temp_allocator))
+		if strings.has_prefix(line, "state ") do append(&run[len(run) - 1], scenario_values(line))
 	}
 	return run, true
 }
@@ -94,8 +109,8 @@ tk6_electric_comes_out :: proc(t: ^testing.T) {
 	if !ran do return
 	electric, launched := false, false
 	for frame in run[0] {
-		electric ||= frame[0].move == KAZUYA_ELECTRIC
-		launched ||= electric && frame[1].air_window && frame[1].health < run[0][0][1].health
+		electric ||= frame.sides[0].move == KAZUYA_ELECTRIC
+		launched ||= electric && frame.sides[1].air_window && frame.sides[1].health < run[0][0].sides[1].health
 	}
 	testing.expect(t, electric, "f, n, d, df+2 on four frames did not give the electric")
 	testing.expect(t, launched, "the electric did not hit and launch")
@@ -108,13 +123,13 @@ tk6_bound_on_hit_two :: proc(t: ^testing.T) {
 	run, ran := run_scenario(t, jab)
 	if !ran do return
 	frames := run[0]
-	testing.expect(t, frames[len(frames) - 1][1].health < frames[0][1].health, "d/f+1 did not hit")
-	for frame in frames do if !testing.expect(t, !frame[1].air_window && frame[1].bounds == 0, "d/f+1 alone juggled or bounded") do break
+	testing.expect(t, frames[len(frames) - 1].sides[1].health < frames[0].sides[1].health, "d/f+1 did not hit")
+	for frame in frames do if !testing.expect(t, !frame.sides[1].air_window && frame.sides[1].bounds == 0, "d/f+1 alone juggled or bounded") do break
 
 	run, ran = run_scenario(t, "fight\nstep 20 8 8\nstep 5 0 8\nstep 1 1a 8\nstep 8 0 8\nstep 1 20 8\nstep 80 0 8\n")
 	if !ran do return
 	bounded := false
-	for frame in run[0] do bounded ||= frame[1].bounds == 1
+	for frame in run[0] do bounded ||= frame.sides[1].bounds == 1
 	testing.expect(t, bounded, "d/f+1,2 did not bound")
 }
 
@@ -126,13 +141,13 @@ tk6_bound_breaks_the_floor :: proc(t: ^testing.T) {
 	run, ran := run_scenario(t, "fight\nstep 20 8 8\nstep 5 0 8\nstep 1 1a 8\nstep 8 0 8\nstep 1 20 8\nstep 80 0 8\nstep 160 0 0\n", "stage_03")
 	if !ran do return
 	frames := run[0]
-	if !testing.expect(t, frames[0][0].level == 0 && frames[0][0].height == 0, "the fight did not start on the upper floor") do return
+	if !testing.expect(t, frames[0].level == 0 && frames[0].sides[0].height == 0, "the fight did not start on the upper floor") do return
 	broke_at := -1
-	for frame, index in frames do if broke_at < 0 && frame[0].level == 1 do broke_at = index
+	for frame, index in frames do if broke_at < 0 && frame.level == 1 do broke_at = index
 	if !testing.expect(t, broke_at >= 0, "the bound did not break the floor") do return
 	last := frames[len(frames) - 1]
-	for side in 0 ..< 2 do testing.expectf(t, math.abs(last[side].height - LOWER_FLOOR) < 1, "side %d stands at %v, not on the lower floor", side + 1, last[side].height)
-	for frame in frames[broke_at:] do if !testing.expect(t, frame[0].level == 1, "the floor level went back up") do break
+	for side in 0 ..< 2 do testing.expectf(t, math.abs(last.sides[side].height - LOWER_FLOOR) < 1, "side %d stands at %v, not on the lower floor", side + 1, last.sides[side].height)
+	for frame in frames[broke_at:] do if !testing.expect(t, frame.level == 1, "the floor level went back up") do break
 }
 
 // After a floor break the fighters' bodies stay with them through the landing, the get-up and the next round, which
@@ -147,18 +162,18 @@ tk6_bodies_stay_with_the_fighters_after_a_floor_break :: proc(t: ^testing.T) {
 	for stage in ([]string{"stage_03", "stage_19"}) {
 		stdout, ran := run_tool(t, pack, stage, "fight\nstep 5 0 0\nfloorbreak\ntrace 300\nko\ntrace 600\n")
 		if !ran do continue
-		heights: [2]f32
+		last: Scenario_Frame
 		for line in strings.split_lines(string(stdout), context.temp_allocator) {
 			if !strings.has_prefix(line, "trace ") do continue
-			trace := trace_values(line)
+			trace := scenario_values(line)
 			if !testing.expectf(t, trace.level == 1, "%s frame %d: the floor level went back up", stage, trace.frame) do break
 			for side in 0 ..< 2 {
-				near := math.abs(trace.body[side] - trace.height[side]) < BODY_REACH
-				if !testing.expectf(t, near, "%s frame %d: side %d body at %v, fighter at %v", stage, trace.frame, side + 1, trace.body[side], trace.height[side]) do return
+				near := math.abs(trace.sides[side].body - trace.sides[side].height) < BODY_REACH
+				if !testing.expectf(t, near, "%s frame %d: side %d body at %v, fighter at %v", stage, trace.frame, side + 1, trace.sides[side].body, trace.sides[side].height) do return
 			}
-			heights = trace.height
+			last = trace
 		}
-		for side in 0 ..< 2 do testing.expectf(t, heights[side] == LOWER_FLOOR, "%s: side %d ends at %v, not on the lower floor", stage, side + 1, heights[side])
+		for side in 0 ..< 2 do testing.expectf(t, last.sides[side].height == LOWER_FLOOR, "%s: side %d ends at %v, not on the lower floor", stage, side + 1, last.sides[side].height)
 	}
 }
 
@@ -172,32 +187,9 @@ tk6_no_floor_break_after_a_ko :: proc(t: ^testing.T) {
 	if !ran do return
 	for line in strings.split_lines(string(stdout), context.temp_allocator) {
 		if !strings.has_prefix(line, "trace ") do continue
-		trace := trace_values(line)
+		trace := scenario_values(line)
 		if !testing.expectf(t, trace.level == 0, "frame %d: the floor broke after the KO", trace.frame) do return
 	}
-}
-
-// One "trace" line of the scenario tool, read by its names.
-Trace :: struct {
-	frame, level:   int,
-	height, body:   [2]f32,  // per side: the fighter's y and the body's (bone 0) y
-}
-
-@(private = "file")
-trace_values :: proc(line: string) -> (trace: Trace) {
-	side := -1
-	for field in strings.fields(line, context.temp_allocator) {
-		name, _, text := strings.partition(field, "=")
-		value, _ := strconv.parse_f32(text)
-		switch name {
-		case "frame": trace.frame = int(value)
-		case "level": trace.level = int(value)
-		case "side": side = int(value) - 1
-		case "y": trace.height[side] = value
-		case "body": trace.body[side] = value
-		}
-	}
-	return
 }
 
 // A combo takes one bound: after the electric launches and d/f+1,2 bounds, more d/f+1,2 at any timing do not bound again.
@@ -211,9 +203,9 @@ tk6_one_bound_per_combo :: proc(t: ^testing.T) {
 	run, ran := run_scenario(t, strings.to_string(script))
 	if !ran do return
 	bounded := false
-	for frame in run[0] do bounded ||= frame[1].bounds == 1
+	for frame in run[0] do bounded ||= frame.sides[1].bounds == 1
 	if !testing.expect(t, bounded, "the electric, then d/f+1,2, did not bound") do return
-	for block in run[1:] do for frame in block do if !testing.expectf(t, frame[1].bounds <= 1, "bounds %d in one combo", frame[1].bounds) do return
+	for block in run[1:] do for frame in block do if !testing.expectf(t, frame.sides[1].bounds <= 1, "bounds %d in one combo", frame.sides[1].bounds) do return
 }
 
 // The fight starts on the stage's start line: centred on the posf centre, turned by its turn, 2000 apart (stage 12:
@@ -237,13 +229,13 @@ tk6_fighters_start_on_the_stage_line :: proc(t: ^testing.T) {
 	for line in lines {
 		stdout, ran := run_tool(t, pack, line.stage, "fight\nplace\n")
 		if !ran do continue
-		fields: []string
-		for text in strings.split_lines(string(stdout), context.temp_allocator) do if strings.has_prefix(text, "place ") do fields = strings.fields(text, context.temp_allocator)
-		if !testing.expectf(t, len(fields) == 7, "%s: no place line", line.stage) do continue
-		value :: proc(text: string) -> f32 {number, _ := strconv.parse_f32(text); return number}
-		place := [2][2]f32{{value(fields[1]), value(fields[2])}, {value(fields[4]), value(fields[5])}}
-		facing := [2]f32{value(fields[3]), value(fields[6])}
-		centre, gap := (place[0] + place[1]) / 2, place[1] - place[0]
+		found: Maybe(Scenario_Frame)
+		for text in strings.split_lines(string(stdout), context.temp_allocator) do if strings.has_prefix(text, "place ") do found = scenario_values(text)
+		place, placed := found.?
+		if !testing.expectf(t, placed, "%s: no place line", line.stage) do continue
+		spot := [2][2]f32{{place.sides[0].x, place.sides[0].z}, {place.sides[1].x, place.sides[1].z}}
+		facing := [2]f32{place.sides[0].facing, place.sides[1].facing}
+		centre, gap := (spot[0] + spot[1]) / 2, spot[1] - spot[0]
 		testing.expectf(t, math.abs(centre.x - line.centre.x) < 20 && math.abs(centre.y - line.centre.y) < 20, "%s: centred on %v", line.stage, centre)
 		testing.expectf(t, math.abs(gap.x - line.gap.x) < 20 && math.abs(gap.y - line.gap.y) < 20, "%s: gap %v, want %v", line.stage, gap, line.gap)
 		for side in 0 ..< 2 {
