@@ -224,6 +224,7 @@ tk6_import_models_load :: proc(t: ^testing.T) {
 
 // Stage 00's waterfalls scroll and stage 01's fire steps through cells: the host places their textures differently a
 // moment later. Stage 00's water draws with its ripples and shine, its floor with its cube reflection.
+// (hole tk6-stage-test-segfault :tags (tk6 tools) :sev gap) segfaults when it runs after the other GPU tests in one single-threaded run; passes alone.
 @(test)
 tk6_stage_textures_move :: proc(t: ^testing.T) {
 	pack_dir, imported := tk6_pack(t)
