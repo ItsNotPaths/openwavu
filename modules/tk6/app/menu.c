@@ -359,7 +359,10 @@ static void build_costume(void) {
 }
 
 static void step_costume(uint32_t pressed) {
-    if (pressed & MENU_BACK) screen = SCREEN_FIGHTER;
+    if (pressed & MENU_BACK) {
+        screen = SCREEN_FIGHTER;
+        return;
+    }
     if (!(pressed & MENU_PICK)) return;
     int item = row_picked()->item;
     if (item < OUTFIT_ROW) {
@@ -399,10 +402,11 @@ static void match_over(void) {
     else if (view.winner < 0) snprintf(notice, sizeof notice, "the match was a draw");
     else snprintf(notice, sizeof notice, "side %d won the match", view.winner + 1);
     side = 0;
-    screen = mode == MODE_ONLINE ? SCREEN_LOBBY : match_ran ? SCREEN_FIGHTER : SCREEN_STAGE;
     if (mode == MODE_CUSTOMIZE) {
         load_outfits(fighters[fighter_picked].id);
         screen = SCREEN_COSTUME;
+    } else {
+        screen = mode == MODE_ONLINE ? SCREEN_LOBBY : match_ran ? SCREEN_FIGHTER : SCREEN_STAGE;
     }
 }
 
