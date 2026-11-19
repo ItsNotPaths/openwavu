@@ -833,6 +833,7 @@ CREATE TABLE item_part (
 	slot      INTEGER NOT NULL,  -- 0..71
 	kind      INTEGER NOT NULL,
 	file_slot INTEGER,           -- the character's part file slot; NULL: no model
+	part      TEXT,              -- its part row, when the model converted (not the boneless ones)
 	PRIMARY KEY (item, number)
 );
 
@@ -849,8 +850,8 @@ CREATE TABLE item_slot_rule (
 
 CREATE TABLE item_hidden_mesh (  -- body meshes an item covers
 	item TEXT NOT NULL REFERENCES item(key),
-	mesh INTEGER NOT NULL,  -- the body model's mesh index
-	PRIMARY KEY (item, mesh)
+	node INTEGER NOT NULL,  -- body glb node index + 1
+	PRIMARY KEY (item, node)
 );
 
 -- The shop table: an item in some colours. A loadout picks by item number, as the game's save does; the colour

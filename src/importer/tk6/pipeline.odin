@@ -67,7 +67,6 @@ run :: proc(usrdir, root: string, progress: ^Progress = nil) -> (err: string) {
 	for character in tk6.CHARACTERS {
 		if err = import_character(&im, character, roster); err != "" do return strings.clone(err)
 		free_all(context.temp_allocator)
-		import_item_parts(&im, character)
 		step(&im)
 	}
 	elf, eboot_read := read_eboot(&im, usrdir)
@@ -168,10 +167,13 @@ import_character :: proc(im: ^Import, character: tk6.Character, roster: []tk6.Ro
 	first_mesh_node, body_written := import_body(im, character, bone)
 	if !body_written do return fmt.tprintf("%s: body model did not convert", id)
 	for costume in COSTUMES do import_costume(im, character, costume, first_mesh_node)
-	items, items_read := tk6.read_item_file(im.game, character, context.temp_allocator)
+	free_all(context.temp_allocator)
+	converted, items_read := import_item_parts(im, character)
+	defer delete(converted)
 	if !items_read do return fmt.tprintf("%s: item file did not read", id)
+	items, _ := tk6.read_item_file(im.game, character, context.temp_allocator)
 	costumes := COSTUMES
-	tk6_convert.write_items(w, character, items, costumes[:])
+	tk6_convert.write_items(w, character, items, costumes[:], converted[:], first_mesh_node)
 	return ""
 }
 
@@ -197,7 +199,6 @@ idle_anim :: proc(im: ^Import, motbin: tk6.Motbin, own_bank: []byte) -> (idle: t
 }
 
 body_part_id :: proc(character: tk6.Character) -> string {return fmt.tprintf("%s_body", character.id)}
-item_part_id :: proc(character: tk6.Character, file_slot: int) -> string {return fmt.tprintf("%s_part_%d", character.id, file_slot)}
 
 // The body model, on which every part hangs, and its bone rows.
 import_body :: proc(im: ^Import, character: tk6.Character, bone: tk5.Skeleton) -> (first_mesh_node: int, ok: bool) {
@@ -212,15 +213,15 @@ import_body :: proc(im: ^Import, character: tk6.Character, bone: tk5.Skeleton) -
 	return first_mesh_node, true
 }
 
-// Every part file the character's items name, one glb each; temp memory is freed after each one.
+// Every part file the character's items name, one glb each; temp memory is freed after each one. converted: the file
+// slots that have a part row.
 // (hole tk6-costume-effects :tags (tk6 importer look effects) :sev polish) effect parts are not drawn: their particles (section 9) are not imported.
 // (hole tk6-rigid-parts :tags (tk6 importer look) :sev gap) boneless parts that are not glows (swords, guns, glasses, some hats; 442 files) are not converted: which bone holds them is not traced, and the waist weapons have no textures of their own.
-import_item_parts :: proc(im: ^Import, character: tk6.Character) {
+import_item_parts :: proc(im: ^Import, character: tk6.Character) -> (converted: [dynamic]int, ok: bool) {
 	file_slots: [dynamic]int
 	defer delete(file_slots)
 	{
-		items, read := tk6.read_item_file(im.game, character, context.temp_allocator)
-		if !read do return  // import_character has failed already
+		items := tk6.read_item_file(im.game, character, context.temp_allocator) or_return
 		for item in items.items do for part in item.parts {
 			if part.file_slot != tk6.NO_FILE_SLOT && !slice.contains(file_slots[:], part.file_slot) do append(&file_slots, part.file_slot)
 		}
@@ -231,10 +232,13 @@ import_item_parts :: proc(im: ^Import, character: tk6.Character) {
 		defer free_all(context.temp_allocator)
 		file := tk6.part_file(character, file_slot)
 		if tk6.is_boneless_model(im.game, file) do continue
-		if _, written := write_part(im, character.id, item_part_id(character, file_slot), "item", body_part_id(character), file, colour_files = true); !written {
+		if _, written := write_part(im, character.id, tk6_convert.item_part_id(character, file_slot), "item", body_part_id(character), file, colour_files = true); !written {
 			fail(im, "%s: part %d did not convert", character.id, file_slot)
+			continue
 		}
+		append(&converted, file_slot)
 	}
+	return converted, true
 }
 
 // The costume's rows: its parts (converted by import_item_parts) and the body meshes they cover.
@@ -259,7 +263,7 @@ import_costume :: proc(im: ^Import, character: tk6.Character, costume: int, firs
 	for part in worn.parts {
 		if tk6.is_boneless_model(im.game, tk6.part_file(character, part.slot)) do continue
 		for mesh in part.hidden_meshes do hidden[mesh] = true
-		db.insert(w, "costume_part", id, name, item_part_id(character, part.slot))
+		db.insert(w, "costume_part", id, name, tk6_convert.item_part_id(character, part.slot))
 	}
 	meshes := slice.map_keys(hidden, context.temp_allocator) or_else nil
 	slice.sort(meshes)
