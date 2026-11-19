@@ -89,7 +89,6 @@ Costume_Part :: struct {
 
 // A glow trail of a worn item (tk6decomp data.md "Glow trails"): the last ribbon points of a point on a bone.
 Glow_Trail :: struct {
-	part:        int,     // the item's part slot: its file's section 8 holds the texture
 	bone:        int,     // BONE record
 	offset:      [3]f32,  // mm from the bone
 	size:        f32,     // mm: ribbon width, head glow side
@@ -104,7 +103,6 @@ Glow_Trail :: struct {
 // A row of a worn effect item (FUN_000ce678, kind 0x19000): move properties and heavy hits play the item's rows by
 // number (FUN_000e46d0, mode 0 at the point given).
 Effect_Row :: struct {
-	part:  int,  // the item's part slot: its file's sections 11, 12 hold the effect library
 	row:   int,
 	bone:  int,  // BONE record
 	scene: int,  // in the part's library
@@ -113,8 +111,6 @@ Effect_Row :: struct {
 // The parts a default costume (PLAYER_ONE, ...) wears on the body model, the body's texture set and the colours.
 Costume :: struct {
 	parts:            []Costume_Part,
-	glow_trails:      []Glow_Trail,
-	effect_rows:      []Effect_Row,
 	body_texture_set: int,  // MODEL_TEXTURE_SETS set; SCALP_HAIR_SET when a part wants hair painted on the scalp
 	colours:          [COLOUR_CHANNELS]int,  // one palette for every part (Kazuya 1P: red gloves and footwraps)
 }
@@ -125,27 +121,13 @@ Costume :: struct {
 read_costume :: proc(game: Game_Files, character: Character, costume: int, allocator := context.allocator) -> (out: Costume, ok: bool) {
 	file := read_item_file(game, character, context.temp_allocator) or_return
 	list := make([dynamic]Costume_Part, allocator)
-	trails := make([dynamic]Glow_Trail, allocator)
-	rows := make([dynamic]Effect_Row, allocator)
 	for item in file.items {
 		if item.costumes & (1 << uint(costume)) == 0 || len(item.parts) == 0 || item.parts[0].file_slot == NO_FILE_SLOT do continue
 		first := item.parts[0]
 		wear(&list, first.file_slot, item.hidden_meshes, allocator)
-		for trail in item.glow_trails {
-			worn := trail
-			worn.part = first.file_slot
-			append(&trails, worn)
-		}
-		for row in item.effect_rows {
-			worn := row
-			worn.part = first.file_slot
-			append(&rows, worn)
-		}
 		if first.scalp_hair do out.body_texture_set = SCALP_HAIR_SET
 	}
 	out.parts = list[:]
-	out.glow_trails = trails[:]
-	out.effect_rows = rows[:]
 	for record in file.shop {
 		if record.price != 0 || record.costume != costume do continue
 		for colour, channel in record.colours do if colour != NO_COLOUR do out.colours[channel] = int(colour)

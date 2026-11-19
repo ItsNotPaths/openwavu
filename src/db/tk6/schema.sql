@@ -753,16 +753,14 @@ CREATE TABLE move_camera (
 	FOREIGN KEY (tracks, track) REFERENCES anim(character, idx)
 );
 
--- The effects of a costume's effect items by row (tk6decomp data.md "Character effect rows"): move properties 0x8019..0x801d
--- and a heavy clean hit (row 0) play every effect of a row at a point.
-CREATE TABLE costume_effect (
-	character TEXT NOT NULL,
-	costume   TEXT NOT NULL,
-	row       INTEGER NOT NULL,
-	number    INTEGER NOT NULL,  -- 0, 1, ...: a row may play several effects
-	effect    TEXT NOT NULL,     -- the .fx file
-	PRIMARY KEY (character, costume, row, number),
-	FOREIGN KEY (character, costume) REFERENCES costume(character, id)
+-- The effects of an effect item by row (tk6decomp data.md "Character effect rows"): move properties 0x8019..0x801d
+-- and a heavy clean hit (row 0) play every effect of a worn item's row at a point.
+CREATE TABLE item_effect (
+	item   TEXT NOT NULL REFERENCES item(key),
+	row    INTEGER NOT NULL,
+	number INTEGER NOT NULL,  -- 0, 1, ...: a row may play several effects
+	effect TEXT NOT NULL,     -- the .fx file
+	PRIMARY KEY (item, row, number)
 );
 
 -- The arena ring of a stage (FUN_001bf15c): fighters farther apart than pull_in are pulled onto a circle of radius. mm.
@@ -784,16 +782,14 @@ CREATE TABLE costume_index (
 );
 
 -- Sound ids of the sim's cues (tk6decomp data.md "Sound"). A voice character is the character's file number.
--- A costume's glow trails (tk6decomp data.md "Glow trails"): a ribbon off a point of the fighter, shown while its mode holds.
-CREATE TABLE glow_trail (
-	character TEXT NOT NULL,
-	costume   TEXT NOT NULL,
-	trail     INTEGER NOT NULL,
-	joint     INTEGER NOT NULL,  -- glb joint it follows (BONE record + 1)
-	mode      INTEGER NOT NULL,  -- 0 always, 1 and 3 ki charge (next hit a forced counter hit), 2 and 4 rage
-	effect    TEXT NOT NULL,     -- the .fx file
-	PRIMARY KEY (character, costume, trail),
-	FOREIGN KEY (character, costume) REFERENCES costume(character, id)
+-- An item's glow trails (tk6decomp data.md "Glow trails"): a ribbon off a point of the fighter, shown while its mode holds.
+CREATE TABLE item_glow_trail (
+	item   TEXT NOT NULL REFERENCES item(key),
+	trail  INTEGER NOT NULL,
+	joint  INTEGER NOT NULL,  -- glb joint it follows (BONE record + 1)
+	mode   INTEGER NOT NULL,  -- 0 always, 1 and 3 ki charge (next hit a forced counter hit), 2 and 4 rage
+	effect TEXT NOT NULL,     -- the .fx file
+	PRIMARY KEY (item, trail)
 );
 
 -- The categories of the item file (tk6decomp worn_parts.md 3): a fighter wears one item of each, and a shop pick

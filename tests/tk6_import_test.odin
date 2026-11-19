@@ -319,11 +319,11 @@ tk6_glow_trails_import :: proc(t: ^testing.T) {
 	defer db.close_v2(handle)
 	database := strings.clone_to_cstring(strings.concatenate({pack_dir, "/tk6.db"}, context.temp_allocator), context.temp_allocator)
 	if !testing.expect_value(t, db.open_v2(database, &handle, db.OPEN_READWRITE, nil), db.OK) do return
-	testing.expect_value(t, count(handle, "SELECT count(*) FROM glow_trail WHERE character = 'kazuya' AND costume = '1' AND mode = 1 AND joint IN (10, 14)"), 2)
-	testing.expect(t, count(handle, "SELECT count(*) FROM glow_trail WHERE character = 'kazuya' AND costume = '1' AND mode IN (2, 4)") >= 8, "no rage trails")
+	testing.expect_value(t, count(handle, "SELECT count(*) FROM item_glow_trail JOIN costume_item USING (item) WHERE character = 'kazuya' AND costume = '1' AND mode = 1 AND joint IN (10, 14)"), 2)
+	testing.expect(t, count(handle, "SELECT count(*) FROM item_glow_trail JOIN costume_item USING (item) WHERE character = 'kazuya' AND costume = '1' AND mode IN (2, 4)") >= 8, "no rage trails")
 	stmt: ^db.Stmt
 	defer db.finalize(stmt)
-	if !testing.expect_value(t, db.prepare_v2(handle, "SELECT effect FROM glow_trail", -1, &stmt, nil), db.OK) do return
+	if !testing.expect_value(t, db.prepare_v2(handle, "SELECT effect FROM item_glow_trail", -1, &stmt, nil), db.OK) do return
 	for db.step(stmt) == db.ROW {
 		path := strings.concatenate({pack_dir, "/", string(db.column_text(stmt, 0))}, context.temp_allocator)
 		data, err := os.read_entire_file(path, context.temp_allocator)
@@ -343,12 +343,12 @@ tk6_costume_effects_import :: proc(t: ^testing.T) {
 	defer db.close_v2(handle)
 	database := strings.clone_to_cstring(strings.concatenate({pack_dir, "/tk6.db"}, context.temp_allocator), context.temp_allocator)
 	if !testing.expect_value(t, db.open_v2(database, &handle, db.OPEN_READWRITE, nil), db.OK) do return
-	without := count(handle, "SELECT count(*) FROM character WHERE id != 'mokujin' AND id NOT IN (SELECT character FROM costume_effect WHERE costume = '1' AND row = 0)")
+	without := count(handle, "SELECT count(*) FROM character WHERE id != 'mokujin' AND id NOT IN (SELECT character FROM item_effect JOIN costume_item USING (item) WHERE costume = '1' AND row = 0)")
 	testing.expect_value(t, without, 0)
-	testing.expect_value(t, count(handle, "SELECT count(*) FROM costume_effect WHERE character = 'kazuya' AND costume = '1' AND row = 2"), 1)
+	testing.expect_value(t, count(handle, "SELECT count(*) FROM item_effect JOIN costume_item USING (item) WHERE character = 'kazuya' AND costume = '1' AND row = 2"), 1)
 	stmt: ^db.Stmt
 	defer db.finalize(stmt)
-	if !testing.expect_value(t, db.prepare_v2(handle, "SELECT DISTINCT effect FROM costume_effect", -1, &stmt, nil), db.OK) do return
+	if !testing.expect_value(t, db.prepare_v2(handle, "SELECT DISTINCT effect FROM item_effect", -1, &stmt, nil), db.OK) do return
 	for db.step(stmt) == db.ROW {
 		path := strings.concatenate({pack_dir, "/", string(db.column_text(stmt, 0))}, context.temp_allocator)
 		data, err := os.read_entire_file(path, context.temp_allocator)

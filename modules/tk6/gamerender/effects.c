@@ -48,7 +48,7 @@ static struct {
     int count;
 } glow[T6_FIGHTER_COUNT];
 
-// The effects of the costume's effect items by row (costume_effect).
+// The effects of the worn effect items by row (item_effect).
 static struct {
     struct {
         int row;
@@ -63,35 +63,54 @@ static struct {
     int glow_level[T6_FIGHTER_COUNT][GLOW_STATES];  // 1..GLOW_LEVEL_MAX
 } state;
 
-static void load_glow_trails(sqlite3 *db, int side, const T6Loadout *loadout) {
+// Each worn item once: the slots repeat an item per part.
+static int worn_items(const T6ViewFighter *fighter, int32_t items[T6_WORN_SLOTS]) {
+    int count = 0;
+    for (int slot = 0; slot < T6_WORN_SLOTS; slot++) {
+        int32_t item = fighter->worn[slot].item;
+        bool seen = item == 0;
+        for (int at = 0; at < count && !seen; at++) seen = items[at] == item;
+        if (!seen) items[count++] = item;
+    }
+    return count;
+}
+
+static void load_glow_trails(sqlite3 *db, int side, const T6ViewFighter *fighter) {
     glow[side].count = 0;
     sqlite3_stmt *rows;
-    if (sqlite3_prepare_v2(db, "SELECT effect, joint, mode FROM glow_trail WHERE character = ?1 AND costume = ?2 ORDER BY trail", -1, &rows, NULL) != SQLITE_OK) return;
-    char costume[16];
-    snprintf(costume, sizeof costume, "%u", loadout->costume);
-    sqlite3_bind_text(rows, 1, loadout->character, -1, SQLITE_STATIC);
-    sqlite3_bind_text(rows, 2, costume, -1, SQLITE_STATIC);
-    while (sqlite3_step(rows) == SQLITE_ROW && glow[side].count < GLOW_TRAILS_MAX) {
-        glow[side].trails[glow[side].count++] = (GlowTrail){
-            .effect = t6_asset_of(sqlite3_column_text(rows, 0)),
-            .joint = (uint32_t)sqlite3_column_int(rows, 1),
-            .mode = (GlowMode)sqlite3_column_int(rows, 2),
-        };
+    const char *query = "SELECT effect, joint, mode FROM item_glow_trail JOIN item ON item.key = item_glow_trail.item "
+                        "WHERE item.rowid = ?1 ORDER BY trail";
+    if (sqlite3_prepare_v2(db, query, -1, &rows, NULL) != SQLITE_OK) return;
+    int32_t items[T6_WORN_SLOTS];
+    int item_count = worn_items(fighter, items);
+    for (int at = 0; at < item_count; at++) {
+        sqlite3_reset(rows);
+        sqlite3_bind_int(rows, 1, items[at]);
+        while (sqlite3_step(rows) == SQLITE_ROW && glow[side].count < GLOW_TRAILS_MAX) {
+            glow[side].trails[glow[side].count++] = (GlowTrail){
+                .effect = t6_asset_of(sqlite3_column_text(rows, 0)),
+                .joint = (uint32_t)sqlite3_column_int(rows, 1),
+                .mode = (GlowMode)sqlite3_column_int(rows, 2),
+            };
+        }
     }
     sqlite3_finalize(rows);
 }
 
-static void load_costume_effects(sqlite3 *db, int side, const T6Loadout *loadout) {
+static void load_costume_effects(sqlite3 *db, int side, const T6ViewFighter *fighter) {
     costume[side].count = 0;
     sqlite3_stmt *rows;
-    if (sqlite3_prepare_v2(db, "SELECT row, effect FROM costume_effect WHERE character = ?1 AND costume = ?2", -1, &rows, NULL) != SQLITE_OK) return;
-    char costume_id[16];
-    snprintf(costume_id, sizeof costume_id, "%u", loadout->costume);
-    sqlite3_bind_text(rows, 1, loadout->character, -1, SQLITE_STATIC);
-    sqlite3_bind_text(rows, 2, costume_id, -1, SQLITE_TRANSIENT);
-    while (sqlite3_step(rows) == SQLITE_ROW && costume[side].count < COSTUME_EFFECTS_MAX) {
-        costume[side].effects[costume[side].count].row = sqlite3_column_int(rows, 0);
-        costume[side].effects[costume[side].count++].effect = t6_asset_of(sqlite3_column_text(rows, 1));
+    const char *query = "SELECT row, effect FROM item_effect JOIN item ON item.key = item_effect.item WHERE item.rowid = ?1";
+    if (sqlite3_prepare_v2(db, query, -1, &rows, NULL) != SQLITE_OK) return;
+    int32_t items[T6_WORN_SLOTS];
+    int item_count = worn_items(fighter, items);
+    for (int at = 0; at < item_count; at++) {
+        sqlite3_reset(rows);
+        sqlite3_bind_int(rows, 1, items[at]);
+        while (sqlite3_step(rows) == SQLITE_ROW && costume[side].count < COSTUME_EFFECTS_MAX) {
+            costume[side].effects[costume[side].count].row = sqlite3_column_int(rows, 0);
+            costume[side].effects[costume[side].count++].effect = t6_asset_of(sqlite3_column_text(rows, 1));
+        }
     }
     sqlite3_finalize(rows);
 }
@@ -106,8 +125,8 @@ void t6_effects_init(sqlite3 *db, const T6View *view) {
     for (int side = 0; side < T6_FIGHTER_COUNT; side++) {
         state.rage_since[side] = -1;
         for (int glow_state = 0; glow_state < GLOW_STATES; glow_state++) state.glow_level[side][glow_state] = 1;
-        load_glow_trails(db, side, &view->fighters[side].loadout);
-        load_costume_effects(db, side, &view->fighters[side].loadout);
+        load_glow_trails(db, side, &view->fighters[side]);
+        load_costume_effects(db, side, &view->fighters[side]);
     }
 }
 

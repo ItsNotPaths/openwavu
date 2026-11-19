@@ -174,6 +174,12 @@ import_character :: proc(im: ^Import, character: tk6.Character, roster: []tk6.Ro
 	items, _ := tk6.read_item_file(im.game, character, context.temp_allocator)
 	costumes := COSTUMES
 	tk6_convert.write_items(w, character, items, costumes[:], converted[:], first_mesh_node)
+	for item, index in items.items {
+		if len(item.parts) == 0 || item.parts[0].file_slot == tk6.NO_FILE_SLOT do continue
+		key := tk6_convert.item_key(character, index)
+		write_glow_trails(im, character, key, index, item.parts[0].file_slot, item.glow_trails)
+		write_item_effects(im, character, key, item.parts[0].file_slot, item.effect_rows)
+	}
 	return ""
 }
 
@@ -268,8 +274,6 @@ import_costume :: proc(im: ^Import, character: tk6.Character, costume: int, firs
 	meshes := slice.map_keys(hidden, context.temp_allocator) or_else nil
 	slice.sort(meshes)
 	for mesh in meshes do db.insert(w, "part_hidden_mesh", body_part, i64(first_mesh_node + mesh + 1))
-	write_glow_trails(im, character, name, worn.glow_trails)
-	write_costume_effects(im, character, name, worn.effect_rows)
 }
 
 // One model file as parts/<owner>/<part>.glb on its own skeleton (the body's bones, then its cloth joints), and its
