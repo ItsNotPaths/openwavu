@@ -16,8 +16,8 @@ static T6Shop shop;  // read at init, never changed
 static T6CustomizeView view;
 static uint8_t base_colours[T6_COLOUR_CHANNELS];  // the costume's own
 static uint32_t held = ~0u;  // a button held from the app's pick is not a press
-static uint32_t done_ticks;
-static bool ended;
+static enum { EDITING, SAVING, ENDED } phase;  // SAVING: done, waiting SAVE_TICKS for the presenter
+static uint32_t saving_ticks;
 
 static int32_t fail(const char *why) {
     ow_log((OwStr){(uint32_t)strlen(why), why});
@@ -39,15 +39,8 @@ OW_EXPORT(ow_sim_init) int32_t ow_sim_init(void) {
     return 0;
 }
 
-OW_EXPORT(ow_sim_step) void ow_sim_step(uint32_t pad0, uint32_t pad1) {
-    (void)pad1;
-    uint32_t pressed = pad0 & ~held;
-    held = pad0;
-    if (view.done && !ended && ++done_ticks == SAVE_TICKS) {
-        ended = true;
-        ow_event(OW_EVENT_MATCH_END, 0, 0);
-    }
-    if (ended || view.done || shop.category_count == 0) return;
+// Up and down pick the row, left and right its item.
+static void step_menu(uint32_t pressed) {
     uint32_t rows = (uint32_t)shop.category_count;
     if (pressed & OW_PAD_UP) view.row = (view.row + rows - 1) % rows;
     if (pressed & OW_PAD_DOWN) view.row = (view.row + 1) % rows;
@@ -56,9 +49,27 @@ OW_EXPORT(ow_sim_step) void ow_sim_step(uint32_t pad0, uint32_t pad1) {
         view.chosen[category] = (int16_t)t6_shop_next(&shop, category, view.chosen[category], pressed & OW_PAD_LEFT ? -1 : 1);
         t6_shop_dress(&shop, view.chosen, base_colours, &view.loadout);
     }
-    if (pressed & (OW_PAD_BUTTON_3 | OW_PAD_START)) view.done = 1;
-    else if (pressed & OW_PAD_BUTTON_4) {
-        ended = true;
+}
+
+OW_EXPORT(ow_sim_step) void ow_sim_step(uint32_t pad0, uint32_t pad1) {
+    (void)pad1;
+    uint32_t pressed = pad0 & ~held;
+    held = pad0;
+    switch (phase) {
+    case ENDED: return;
+    case SAVING:
+        if (++saving_ticks < SAVE_TICKS) return;
+        phase = ENDED;
+        ow_event(OW_EVENT_MATCH_END, 0, 0);
+        return;
+    case EDITING: break;
+    }
+    if (shop.category_count > 0) step_menu(pressed);
+    if (pressed & (OW_PAD_BUTTON_3 | OW_PAD_START)) {
+        view.done = 1;
+        phase = SAVING;
+    } else if (pressed & OW_PAD_BUTTON_4) {
+        phase = ENDED;
         ow_event(OW_EVENT_MATCH_END, -1, 0);
     }
 }
