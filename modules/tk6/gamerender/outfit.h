@@ -8,12 +8,14 @@
 #include "sim/worn.h"
 
 enum { T6_OUTFIT_PARTS_MAX = 1 + T6_WORN_SLOTS, T6_OUTFIT_HIDDEN_MAX = 64 };
+enum { T6_TEXTURE_CHANNELS = T6_COLOUR_CHANNELS + 1 };  // the part colour channels, then the body's own set
+static_assert(T6_TEXTURE_CHANNELS == sizeof ((OwNode){}).texture_sets);
 
 typedef struct {
     char id[32];   // the scene node's
     char row[32];  // the part row's
     uint32_t asset;
-    uint8_t texture_sets[4];  // per colour channel: the item's own colours, else the loadout's; then the body's own set
+    uint8_t texture_sets[T6_TEXTURE_CHANNELS];  // per colour channel: the item's own colours, else the loadout's
 } T6OutfitPart;
 
 typedef struct {

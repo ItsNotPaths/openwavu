@@ -16,7 +16,7 @@ uint32_t t6_asset_of(const unsigned char *path) {
 }
 
 // A part row's glb, once; texture_sets: its colour channels.
-static void add_part(T6Outfit *outfit, int side, const unsigned char *row, const unsigned char *file, const uint8_t texture_sets[4]) {
+static void add_part(T6Outfit *outfit, int side, const unsigned char *row, const unsigned char *file, const uint8_t texture_sets[T6_TEXTURE_CHANNELS]) {
     for (int at = 0; at < outfit->part_count; at++)
         if (strcmp(outfit->parts[at].row, (const char *)row) == 0) return;
     if (outfit->part_count == T6_OUTFIT_PARTS_MAX) return;
@@ -42,7 +42,7 @@ static void hide_body_mesh(T6Outfit *outfit, uint32_t node) {
 
 void t6_outfit_load(sqlite3 *db, int side, const T6Loadout *loadout, const T6WornSlot worn[T6_WORN_SLOTS], T6Outfit *out) {
     *out = (T6Outfit){};
-    uint8_t palette[4] = {};
+    uint8_t palette[T6_TEXTURE_CHANNELS] = {};
     memcpy(palette, loadout->colours, T6_COLOUR_CHANNELS);
     sqlite3_stmt *rows;
     if (sqlite3_prepare_v2(db, "SELECT id, file FROM part WHERE character = ?1 AND slot = 'body'", -1, &rows, NULL) != SQLITE_OK) return;
@@ -67,7 +67,7 @@ void t6_outfit_load(sqlite3 *db, int side, const T6Loadout *loadout, const T6Wor
         sqlite3_bind_int(rows, 1, worn[slot].item);
         sqlite3_bind_int(rows, 2, worn[slot].part);
         if (sqlite3_step(rows) == SQLITE_ROW) {
-            uint8_t texture_sets[4];
+            uint8_t texture_sets[T6_TEXTURE_CHANNELS];
             memcpy(texture_sets, palette, sizeof texture_sets);
             for (int channel = 0; channel < T6_COLOUR_CHANNELS; channel++)
                 if (sqlite3_column_type(rows, 3 + channel) != SQLITE_NULL) texture_sets[channel] = (uint8_t)sqlite3_column_int(rows, 3 + channel);

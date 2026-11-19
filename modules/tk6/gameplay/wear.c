@@ -76,41 +76,50 @@ static const char *shop_items(sqlite3 *db, const T6Loadout *loadout, int64_t equ
     return NULL;
 }
 
+static const char *read_parts(sqlite3 *db, sqlite3_value *key, Equipped *out) {
+    sqlite3_stmt *parts;
+    if (sqlite3_prepare_v2(db, "SELECT number, slot, kind FROM item_part WHERE item = ?1 ORDER BY number", -1, &parts, NULL) != SQLITE_OK)
+        return "wear: item_part does not read";
+    sqlite3_bind_value(parts, 1, key);
+    const char *failed = NULL;
+    while (!failed && sqlite3_step(parts) == SQLITE_ROW) {
+        if (out->part_count == ITEM_PARTS_MAX) failed = fail("too many parts", out->row);
+        else out->parts[out->part_count++] = (Part){sqlite3_column_int(parts, 0), sqlite3_column_int(parts, 1), sqlite3_column_int(parts, 2)};
+    }
+    sqlite3_finalize(parts);
+    return failed;
+}
+
+static const char *read_rules(sqlite3 *db, sqlite3_value *key, Equipped *out) {
+    sqlite3_stmt *rules;
+    if (sqlite3_prepare_v2(db, "SELECT adds, family, slot FROM item_slot_rule WHERE item = ?1 ORDER BY number", -1, &rules, NULL) != SQLITE_OK)
+        return "wear: item_slot_rule does not read";
+    sqlite3_bind_value(rules, 1, key);
+    const char *failed = NULL;
+    while (!failed && sqlite3_step(rules) == SQLITE_ROW) {
+        if (out->rule_count == ITEM_RULES_MAX) failed = fail("too many slot rules", out->row);
+        else out->rules[out->rule_count++] = (Rule){sqlite3_column_int(rules, 0) != 0, sqlite3_column_int64(rules, 1), sqlite3_column_int(rules, 2)};
+    }
+    sqlite3_finalize(rules);
+    return failed;
+}
+
 static const char *read_item(sqlite3 *db, int64_t row, Equipped *out) {
     *out = (Equipped){.row = row};
     if (row == 0) return NULL;
-    sqlite3_stmt *item, *parts, *rules;
+    sqlite3_stmt *item;
     if (sqlite3_prepare_v2(db, "SELECT family, hair_group, empties_slots, key FROM item WHERE rowid = ?1", -1, &item, NULL) != SQLITE_OK)
         return "wear: item does not read";
     sqlite3_bind_int64(item, 1, row);
-    if (sqlite3_step(item) != SQLITE_ROW) {
-        sqlite3_finalize(item);
-        return fail("no such item", row);
-    }
-    out->family = sqlite3_column_int64(item, 0);
-    out->hair_group = sqlite3_column_int(item, 1);
-    out->empties_slots = sqlite3_column_int(item, 2) != 0;
     const char *failed = NULL;
-    if (sqlite3_prepare_v2(db, "SELECT number, slot, kind FROM item_part WHERE item = ?1 ORDER BY number", -1, &parts, NULL) != SQLITE_OK)
-        failed = "wear: item_part does not read";
-    else {
-        sqlite3_bind_value(parts, 1, sqlite3_column_value(item, 3));
-        while (!failed && sqlite3_step(parts) == SQLITE_ROW) {
-            if (out->part_count == ITEM_PARTS_MAX) failed = fail("too many parts", row);
-            else out->parts[out->part_count++] = (Part){sqlite3_column_int(parts, 0), sqlite3_column_int(parts, 1), sqlite3_column_int(parts, 2)};
-        }
-        sqlite3_finalize(parts);
+    if (sqlite3_step(item) != SQLITE_ROW) failed = fail("no such item", row);
+    if (!failed) {
+        out->family = sqlite3_column_int64(item, 0);
+        out->hair_group = sqlite3_column_int(item, 1);
+        out->empties_slots = sqlite3_column_int(item, 2) != 0;
+        failed = read_parts(db, sqlite3_column_value(item, 3), out);
     }
-    if (!failed && sqlite3_prepare_v2(db, "SELECT adds, family, slot FROM item_slot_rule WHERE item = ?1 ORDER BY number", -1, &rules, NULL) != SQLITE_OK)
-        failed = "wear: item_slot_rule does not read";
-    else if (!failed) {
-        sqlite3_bind_value(rules, 1, sqlite3_column_value(item, 3));
-        while (!failed && sqlite3_step(rules) == SQLITE_ROW) {
-            if (out->rule_count == ITEM_RULES_MAX) failed = fail("too many slot rules", row);
-            else out->rules[out->rule_count++] = (Rule){sqlite3_column_int(rules, 0) != 0, sqlite3_column_int64(rules, 1), sqlite3_column_int(rules, 2)};
-        }
-        sqlite3_finalize(rules);
-    }
+    if (!failed) failed = read_rules(db, sqlite3_column_value(item, 3), out);
     sqlite3_finalize(item);
     return failed;
 }

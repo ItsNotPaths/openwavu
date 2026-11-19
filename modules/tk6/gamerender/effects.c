@@ -29,7 +29,7 @@ enum { GLOW_TRAILS_MAX = 32, GLOW_LEVEL_MAX = 100, GLOW_LEVEL_SHOWN = 3, GLOW_RI
 
 // Glow trail modes (tk6decomp data.md "Glow trails"): which fighter state shows them.
 typedef enum { GLOW_ALWAYS, GLOW_KI_CHARGE, GLOW_RAGE, GLOW_KI_CHARGE_ALONG, GLOW_RAGE_ALONG, GLOW_TIMED } GlowMode;
-enum { GLOW_STATES = 2 };  // ki charge, rage
+enum { LEVEL_KI_CHARGE, LEVEL_RAGE, GLOW_STATES };  // state.glow_level per side
 
 typedef struct {
     uint32_t effect;  // asset id
@@ -75,44 +75,35 @@ static int worn_items(const T6ViewFighter *fighter, int32_t items[T6_WORN_SLOTS]
     return count;
 }
 
-static void load_glow_trails(sqlite3 *db, int side, const T6ViewFighter *fighter) {
-    glow[side].count = 0;
+// Runs query (?1: an item rowid) for each worn item; take reads a row and returns false when its list is full.
+static void each_worn_row(sqlite3 *db, const char *query, int side, const T6ViewFighter *fighter, bool (*take)(int side, sqlite3_stmt *row)) {
     sqlite3_stmt *rows;
-    const char *query = "SELECT effect, joint, mode FROM item_glow_trail JOIN item ON item.key = item_glow_trail.item "
-                        "WHERE item.rowid = ?1 ORDER BY trail";
     if (sqlite3_prepare_v2(db, query, -1, &rows, NULL) != SQLITE_OK) return;
     int32_t items[T6_WORN_SLOTS];
     int item_count = worn_items(fighter, items);
     for (int at = 0; at < item_count; at++) {
         sqlite3_reset(rows);
         sqlite3_bind_int(rows, 1, items[at]);
-        while (sqlite3_step(rows) == SQLITE_ROW && glow[side].count < GLOW_TRAILS_MAX) {
-            glow[side].trails[glow[side].count++] = (GlowTrail){
-                .effect = t6_asset_of(sqlite3_column_text(rows, 0)),
-                .joint = (uint32_t)sqlite3_column_int(rows, 1),
-                .mode = (GlowMode)sqlite3_column_int(rows, 2),
-            };
-        }
+        while (sqlite3_step(rows) == SQLITE_ROW && take(side, rows)) {}
     }
     sqlite3_finalize(rows);
 }
 
-static void load_costume_effects(sqlite3 *db, int side, const T6ViewFighter *fighter) {
-    costume[side].count = 0;
-    sqlite3_stmt *rows;
-    const char *query = "SELECT row, effect FROM item_effect JOIN item ON item.key = item_effect.item WHERE item.rowid = ?1";
-    if (sqlite3_prepare_v2(db, query, -1, &rows, NULL) != SQLITE_OK) return;
-    int32_t items[T6_WORN_SLOTS];
-    int item_count = worn_items(fighter, items);
-    for (int at = 0; at < item_count; at++) {
-        sqlite3_reset(rows);
-        sqlite3_bind_int(rows, 1, items[at]);
-        while (sqlite3_step(rows) == SQLITE_ROW && costume[side].count < COSTUME_EFFECTS_MAX) {
-            costume[side].effects[costume[side].count].row = sqlite3_column_int(rows, 0);
-            costume[side].effects[costume[side].count++].effect = t6_asset_of(sqlite3_column_text(rows, 1));
-        }
-    }
-    sqlite3_finalize(rows);
+static bool take_glow_trail(int side, sqlite3_stmt *row) {
+    if (glow[side].count == GLOW_TRAILS_MAX) return false;
+    glow[side].trails[glow[side].count++] = (GlowTrail){
+        .effect = t6_asset_of(sqlite3_column_text(row, 0)),
+        .joint = (uint32_t)sqlite3_column_int(row, 1),
+        .mode = (GlowMode)sqlite3_column_int(row, 2),
+    };
+    return true;
+}
+
+static bool take_costume_effect(int side, sqlite3_stmt *row) {
+    if (costume[side].count == COSTUME_EFFECTS_MAX) return false;
+    costume[side].effects[costume[side].count].row = sqlite3_column_int(row, 0);
+    costume[side].effects[costume[side].count++].effect = t6_asset_of(sqlite3_column_text(row, 1));
+    return true;
 }
 
 void t6_effects_init(sqlite3 *db, const T6View *view) {
@@ -125,8 +116,11 @@ void t6_effects_init(sqlite3 *db, const T6View *view) {
     for (int side = 0; side < T6_FIGHTER_COUNT; side++) {
         state.rage_since[side] = -1;
         for (int glow_state = 0; glow_state < GLOW_STATES; glow_state++) state.glow_level[side][glow_state] = 1;
-        load_glow_trails(db, side, &view->fighters[side]);
-        load_costume_effects(db, side, &view->fighters[side]);
+        glow[side].count = costume[side].count = 0;
+        each_worn_row(db, "SELECT effect, joint, mode FROM item_glow_trail JOIN item ON item.key = item_glow_trail.item "
+                      "WHERE item.rowid = ?1 ORDER BY trail", side, &view->fighters[side], take_glow_trail);
+        each_worn_row(db, "SELECT row, effect FROM item_effect JOIN item ON item.key = item_effect.item WHERE item.rowid = ?1",
+                      side, &view->fighters[side], take_costume_effect);
     }
 }
 
@@ -249,8 +243,8 @@ static void step_levels(const T6View *view) {
         bool raging = fighter->in_rage && fighter->health > 0;
         if (!raging) state.rage_since[side] = -1;
         else if (state.rage_since[side] < 0) state.rage_since[side] = view->frame;
-        state.glow_level[side][0] = step_level(state.glow_level[side][0], fighter->counter_charged);
-        state.glow_level[side][1] = step_level(state.glow_level[side][1], raging);
+        state.glow_level[side][LEVEL_KI_CHARGE] = step_level(state.glow_level[side][LEVEL_KI_CHARGE], fighter->counter_charged);
+        state.glow_level[side][LEVEL_RAGE] = step_level(state.glow_level[side][LEVEL_RAGE], raging);
     }
 }
 
@@ -264,7 +258,7 @@ static void glow_trails(FxList *list, int side, uint32_t node) {
         if (trail->mode != GLOW_ALWAYS) {
             if (trail->mode == GLOW_TIMED) continue;
             bool rage = trail->mode == GLOW_RAGE || trail->mode == GLOW_RAGE_ALONG;
-            int level = state.glow_level[side][rage];
+            int level = state.glow_level[side][rage ? LEVEL_RAGE : LEVEL_KI_CHARGE];
             if (level < GLOW_LEVEL_SHOWN) continue;
             fade = 1 - (float)(level - 1) / (GLOW_LEVEL_MAX - 1);
         }
