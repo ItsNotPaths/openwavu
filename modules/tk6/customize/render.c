@@ -1,5 +1,5 @@
 // Stock TK6 customize presenter (customize_render.wasm): the menu rows on the left, the dressed fighter on the right,
-// turning slowly. It wears the view's loadout as a match would (t6_wear), so what shows is what plays.
+// turned by the right stick. It wears the view's loadout as a match would (t6_wear), so what shows is what plays.
 // (hole tk6-customize-pose :tags (tk6 look) :sev polish) the fighter stands in the glb rest pose, not the idle.
 #include <SDL3/SDL.h>
 #include <math.h>
@@ -18,7 +18,9 @@ static const char DB_PATH[] = "tk6.db";
 static const float TEXT_SCALE = 2;
 static const float LINE = 12;           // debug text line height, before the scale
 static const float VALUE_COLUMN = 150;  // before the scale
-static const float TURN_SPEED = 0.4f;   // radians a second
+static const float TURN_SPEED = 3;     // radians a second, stick fully over
+static const float STICK_DEAD = 0.2f;  // lean under this does not turn
+static const float STICK_FULL = 32767;
 static const float FULL_TURN = 6.2831853f;
 
 static sqlite3 *db;
@@ -26,7 +28,7 @@ static T6Shop shop;
 static T6CustomizeView view;
 static T6Loadout dressed;  // the loadout the outfit was last loaded for
 static T6Outfit outfit;
-static float turn;
+static float turn, lean;  // lean: the right stick, -1..1
 
 static struct {
     OwScene scene;
@@ -46,8 +48,15 @@ static void dress(void) {
     t6_outfit_load(db, 0, &dressed, worn.slots, &outfit);
 }
 
+static void read_stick(void) {
+    SDL_Event event;
+    while (SDL_PollEvent(&event)) {
+        if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && event.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHTX) lean = event.gaxis.value / STICK_FULL;
+    }
+}
+
 static void send_scene(float seconds) {
-    turn = fmodf(turn + seconds * TURN_SPEED, FULL_TURN);
+    if (fabsf(lean) > STICK_DEAD) turn = fmodf(turn + seconds * TURN_SPEED * lean, FULL_TURN);
     OwScene *scene = &block.scene;
     OW_SCENE_SIZES(scene);
     scene->camera = (OwCamera){.position = {-0.8f, 1.1f, 3.4f}, .target = {-0.8f, 0.95f, 0}, .fov = 0.7f};
@@ -84,7 +93,7 @@ static void draw_rows(void) {
         text_at(x + VALUE_COLUMN, y, chosen < 0 ? "(costume)" : shop.items[chosen].name);
     }
     SDL_SetRenderDrawColor(renderer, 120, 120, 130, 255);
-    text_at(x, y + LINE, "LEFT/RIGHT: ITEM   3: DONE   4: BACK");
+    text_at(x, y + LINE, "LEFT/RIGHT: ITEM   RIGHT STICK: TURN   3: DONE   4: BACK");
 }
 
 OW_EXPORT(ow_init) int32_t init(void) {
@@ -98,6 +107,7 @@ OW_EXPORT(ow_frame) void frame(float dt, uint32_t cmdbuf) {
     (void)cmdbuf;
     if (!read_view()) return;
     dress();
+    read_stick();
     send_scene(dt);
     draw_rows();
 }
