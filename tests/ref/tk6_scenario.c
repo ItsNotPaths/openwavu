@@ -1,5 +1,6 @@
 // Plays a TK6 match natively from a script file: the stock gameplay module's init and step with the host imports
-// done here (pack files, params, loadouts). Usage: tk6_scenario pack_dir character_1 character_2 stage script
+// done here (pack files, params, loadouts). Usage: tk6_scenario pack_dir character_1 character_2 stage script [sql]
+// sql: run on an in-memory copy of the pack db before the match loads, as a pack's db patch would change it.
 // A character may wear shop items: lei/4=36 puts shop item number 36 in category 4.
 // Script lines:
 //   fight             step with no input until the fight phase
@@ -25,7 +26,7 @@
 int32_t ow_sim_init(void);
 uint8_t __global_base[1], __data_end[1];  // the wasm linker's state range; unused here
 
-static const char *pack_dir, *stage, *characters[2];
+static const char *pack_dir, *stage, *characters[2], *sql;
 
 static void pack_path(char *out, size_t size, const char *path, uint32_t length) {
     snprintf(out, size, "%s/%.*s", pack_dir, (int)length, path);
@@ -84,8 +85,19 @@ int32_t ow_loadout(uint32_t side, void *buffer, uint32_t capacity) {
 sqlite3 *ow_db_open(const char *path, uint32_t length) {
     char full[1024];
     pack_path(full, sizeof full, path, length);
-    sqlite3 *db;
-    if (sqlite3_open_v2(full, &db, SQLITE_OPEN_READONLY, NULL) != SQLITE_OK) return NULL;
+    sqlite3 *file, *db;
+    if (sqlite3_open_v2(full, &file, SQLITE_OPEN_READONLY, NULL) != SQLITE_OK) return NULL;
+    if (!sql) return file;
+    sqlite3_open(":memory:", &db);
+    sqlite3_backup *copy = sqlite3_backup_init(db, "main", file, "main");
+    sqlite3_backup_step(copy, -1);
+    sqlite3_backup_finish(copy);
+    sqlite3_close(file);
+    if (sqlite3_exec(db, sql, NULL, NULL, NULL) != SQLITE_OK) {
+        fprintf(stderr, "sql: %s\n", sqlite3_errmsg(db));
+        sqlite3_close(db);
+        return NULL;
+    }
     return db;
 }
 
@@ -100,8 +112,9 @@ static void print_state(void) {
 }
 
 int main(int count, char **arguments) {
-    if (count != 6) return 2;
+    if (count != 6 && count != 7) return 2;
     pack_dir = arguments[1], characters[0] = arguments[2], characters[1] = arguments[3], stage = arguments[4];
+    sql = count == 7 ? arguments[6] : NULL;
     FILE *script = fopen(arguments[5], "r");
     if (!script || ow_sim_init() != 0) return 3;
     static T6MatchState kept;

@@ -169,6 +169,7 @@ static const Field reaction_fields[] = {
     ARRAY(T6Reaction, yaw),
     ARRAY(T6Reaction, move),
     ARRAY_AS(T6Reaction, move, , "alias", .bias = T6_ALIAS_BASE),
+    FIELD(T6Reaction, juggle_lift),
 };
 
 static const Field tracking_row_fields[] = {

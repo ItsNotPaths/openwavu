@@ -28,6 +28,7 @@ typedef struct T6Reaction {
     uint16_t angle[6];  // by T6ReactionSlot (the counter angle has no reader)
     uint16_t yaw[6];    // by T6ReactionSlot
     uint16_t move[14];  // reaction move slots
+    int16_t juggle_lift;  // speed up (mm a frame) when the hit juggles a fighter in the air; 0: from the damage. Not in the game: a pack sets it
 } T6Reaction;
 
 // The pushback, angle and yaw slots of a reaction list.

@@ -74,22 +74,23 @@ build_scenario_tool :: proc() -> bool {
 }
 
 @(private = "file")
-// first: side 1's character, with shop items as the tool reads them (lei/4=36).
-run_tool :: proc(t: ^testing.T, pack, stage, script: string, first := "kazuya") -> (stdout: []byte, ok: bool) {
+// first: side 1's character, with shop items as the tool reads them (lei/4=36). sql: run on a copy of the pack db first.
+run_tool :: proc(t: ^testing.T, pack, stage, script: string, first := "kazuya", sql := "") -> (stdout: []byte, ok: bool) {
 	script_path :: "build/tk6_scenario.txt"
 	if !testing.expect(t, os.write_entire_file(script_path, transmute([]byte)script) == nil, "script not written") do return
-	state, out, _, err := os.process_exec({command = {TK6_SCENARIO_TOOL, pack, first, "kazuya", stage, script_path}}, context.temp_allocator)
+	command := []string{TK6_SCENARIO_TOOL, pack, first, "kazuya", stage, script_path, sql}
+	state, out, _, err := os.process_exec({command = sql == "" ? command[:6] : command}, context.temp_allocator)
 	if !testing.expectf(t, err == nil && state.exit_code == 0, "the scenario tool failed on %s (%v)", stage, state.exit_code) do return
 	return out, true
 }
 
 // Runs a script and reads its state lines, split at its marks.
 @(private = "file")
-run_scenario :: proc(t: ^testing.T, script: string, stage := "stage_00", first := "kazuya") -> (run: Scenario_Run, ok: bool) {
+run_scenario :: proc(t: ^testing.T, script: string, stage := "stage_00", first := "kazuya", sql := "") -> (run: Scenario_Run, ok: bool) {
 	pack, imported := tk6_pack(t)
 	if !imported do return
 	if !testing.expect(t, build_scenario_tool(), "tests/ref/tk6_scenario.c did not build") do return
-	stdout := run_tool(t, pack, stage, script, first) or_return
+	stdout := run_tool(t, pack, stage, script, first, sql) or_return
 	run.allocator = context.temp_allocator
 	append(&run, make([dynamic]Scenario_Frame, context.temp_allocator))
 	for line in strings.split_lines(string(stdout), context.temp_allocator) {
@@ -138,6 +139,25 @@ tk6_lei_gun_hits :: proc(t: ^testing.T) {
 			testing.expect(t, !fired, "the gun fired without the suit")
 		}
 	}
+}
+
+// A reaction's juggle lift (pack data) sets how high its hit sends a fighter who is already in the air: after the
+// electric launches, d/f+1 (kazuya/move/596) juggles the defender much higher with a lift of 200 than with the lift its
+// damage gives, and the defender still lands.
+@(test)
+tk6_juggle_lift_sets_the_flight :: proc(t: ^testing.T) {
+	JUGGLE :: ELECTRIC_SCRIPT + "step 14 0 8\nstep 20 8 0\nstep 4 0 0\nstep 1 1a 0\nstep 160 0 0\n"
+	LIFT :: "UPDATE reaction SET juggle_lift = 200 WHERE key IN (SELECT reaction FROM hit_condition WHERE list = 'kazuya/move/596')"
+	peaks: [2]f32
+	for sql, index in ([]string{"", LIFT}) {
+		run, ran := run_scenario(t, JUGGLE, sql = sql)
+		if !ran do return
+		frames := run[0]
+		for frame in frames do peaks[index] = max(peaks[index], frame.sides[1].height)
+		testing.expectf(t, math.abs(frames[len(frames) - 1].sides[1].height) < 1, "the defender did not land (sql %q)", sql)
+	}
+	if !testing.expect(t, peaks[0] > 0, "d/f+1 did not juggle after the electric") do return
+	testing.expectf(t, peaks[1] > 1.5 * peaks[0], "a juggle lift of 200 peaked at %v, the damage's lift at %v", peaks[1], peaks[0])
 }
 
 // d/f+1 alone hits without juggling; d/f+1,2 bounds on hit two.

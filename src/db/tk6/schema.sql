@@ -342,7 +342,8 @@ CREATE TABLE reaction (  -- arrays by the sim's T6ReactionSlot
 	move_9 TEXT REFERENCES move(key), move_10 TEXT REFERENCES move(key), move_11 TEXT REFERENCES move(key),
 	move_12 TEXT REFERENCES move(key), move_13 TEXT REFERENCES move(key),
 	alias_0 INTEGER, alias_1 INTEGER, alias_2 INTEGER, alias_3 INTEGER, alias_4 INTEGER, alias_5 INTEGER, alias_6 INTEGER,
-	alias_7 INTEGER, alias_8 INTEGER, alias_9 INTEGER, alias_10 INTEGER, alias_11 INTEGER, alias_12 INTEGER, alias_13 INTEGER
+	alias_7 INTEGER, alias_8 INTEGER, alias_9 INTEGER, alias_10 INTEGER, alias_11 INTEGER, alias_12 INTEGER, alias_13 INTEGER,
+	juggle_lift INTEGER  -- the speed up in mm a frame when this hit juggles a fighter in the air; NULL: worked out from the damage. A ground launch flies by its anim and ignores it (not in the game: for packs)
 );
 CREATE INDEX reaction_character ON reaction(character);
 

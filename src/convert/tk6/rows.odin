@@ -81,6 +81,7 @@ write_rows :: proc(w: ^db.Writer, character, animation_owner: string, m: formats
 			append(&values, move)
 		}
 		append(&values, ..aliases[:])
+		append(&values, db.Null{})  // juggle_lift: the game works it out
 		db.insert(w, "reaction", ..values[:])
 	}
 	for pushback, index in m.pushbacks {

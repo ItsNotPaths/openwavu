@@ -175,7 +175,8 @@ static float landing_lift(int32_t lift, int32_t frames, int32_t first, int32_t e
 
 // Launch the defender into a juggle: the velocity from the hit, the frame the pending move starts at, and the
 // pushback. `reaction` is the reaction list of the last hit; it is read only when defender->air_reaction_list is set:
-// then its counter yaw is a lift override and the pushback world template its forced start frame.
+// then its counter yaw is a lift override and the pushback world template its forced start frame. A pack's juggle lift
+// on the reaction is a lift override for any juggle hit.
 void t6_juggle_launch(const T6World *w, T6Fighter *defender, const T6Reaction *reaction) {
     bool from_list = defender->air_reaction_list != 0;  // the last hit gave a reaction list for this air hit
     int16_t lift_override = 0;  // no lift override by default
@@ -184,6 +185,7 @@ void t6_juggle_launch(const T6World *w, T6Fighter *defender, const T6Reaction *r
         lift_override = (int16_t)reaction->yaw[REACTION_COUNTER];  // its counter yaw is the lift override
         forced = w->pushback_template[3];  // the pushback template gives the forced start frame
     }
+    if (reaction->juggle_lift != 0) lift_override = reaction->juggle_lift;  // the pack's lift wins
     int32_t juggle = (int16_t)defender->juggle_count - 1;  // how many hits into the juggle, counting from zero
     int32_t damage = (int16_t)defender->damage_absolute;  // damage of the hit
     const T6Move *move = t6_move_at(w, defender->pending_move);  // the move they will be in after the launch

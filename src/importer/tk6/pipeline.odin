@@ -16,7 +16,7 @@ import "../../release"
 import tk5_importer "../tk5"
 
 TK6_SCHEMA :: #load("../../db/tk6/schema.sql", string)
-SCHEMA_VERSION :: "3"
+SCHEMA_VERSION :: "4"
 DATABASE :: "tk6.db"
 COSTUMES :: [?]int{tk6.PLAYER_ONE}  // costume n + 1 is the game's costume n
 
