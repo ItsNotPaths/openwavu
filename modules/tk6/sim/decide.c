@@ -99,6 +99,7 @@ static void air_reaction(const T6World *w, T6Fighter *f) {
 }
 
 // The reaction on the ground that is not guarded.
+// (hole tk6-launch-height-data :tags (tk6 sim content) :sev polish) a ground launch flies by its reaction move's anim (the root bone's arc; position.y stays 0) and reaction.juggle_lift does not reach it: a pack can raise a launch only with another anim (Hwoarang's Sky Rocket anim peaks near 4.3 m, Kazuya's 4 near 1.7 m); a move.root_height_scale (NULL = 1) would raise one move's arc with the same anim.
 static void ground_reaction(T6World *w, T6Fighter *f) {
     bool crouching = !t6_state_has(f->state, STATE_STANDING);  // crouching is anything but standing; it picks the crouch variant
     if (t6_state_has(f->state, STATE_DOWNED)) react(w, f, DOWNED, false);  // downed: the downed reaction
