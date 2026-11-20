@@ -1,5 +1,6 @@
 // Plays a TK6 match natively from a script file: the stock gameplay module's init and step with the host imports
 // done here (pack files, params, loadouts). Usage: tk6_scenario pack_dir character_1 character_2 stage script
+// A character may wear shop items: lei/4=36 puts shop item number 36 in category 4.
 // Script lines:
 //   fight             step with no input until the fight phase
 //   step N PAD1 PAD2  N frames with these OW_PAD_* words (hex); prints one state line a frame
@@ -70,7 +71,11 @@ void ow_event(uint32_t kind, int32_t a, int32_t b) {}
 
 int32_t ow_loadout(uint32_t side, void *buffer, uint32_t capacity) {
     T6Loadout loadout = {.costume = 1};
-    snprintf(loadout.character, sizeof loadout.character, "%s", characters[side]);
+    const char *items = strchr(characters[side], '/');
+    int name_length = items ? (int)(items - characters[side]) : (int)strlen(characters[side]);
+    snprintf(loadout.character, sizeof loadout.character, "%.*s", name_length, characters[side]);
+    for (unsigned category, item; items && sscanf(items, "/%u=%u", &category, &item) == 2; items = strchr(items + 1, '/'))
+        if (category < T6_ITEM_CATEGORIES) loadout.shop_items[category] = (uint16_t)item;
     if (capacity < sizeof loadout) return -1;
     memcpy(buffer, &loadout, sizeof loadout);
     return sizeof loadout;

@@ -74,21 +74,22 @@ build_scenario_tool :: proc() -> bool {
 }
 
 @(private = "file")
-run_tool :: proc(t: ^testing.T, pack, stage, script: string) -> (stdout: []byte, ok: bool) {
+// first: side 1's character, with shop items as the tool reads them (lei/4=36).
+run_tool :: proc(t: ^testing.T, pack, stage, script: string, first := "kazuya") -> (stdout: []byte, ok: bool) {
 	script_path :: "build/tk6_scenario.txt"
 	if !testing.expect(t, os.write_entire_file(script_path, transmute([]byte)script) == nil, "script not written") do return
-	state, out, _, err := os.process_exec({command = {TK6_SCENARIO_TOOL, pack, "kazuya", "kazuya", stage, script_path}}, context.temp_allocator)
+	state, out, _, err := os.process_exec({command = {TK6_SCENARIO_TOOL, pack, first, "kazuya", stage, script_path}}, context.temp_allocator)
 	if !testing.expectf(t, err == nil && state.exit_code == 0, "the scenario tool failed on %s (%v)", stage, state.exit_code) do return
 	return out, true
 }
 
 // Runs a script and reads its state lines, split at its marks.
 @(private = "file")
-run_scenario :: proc(t: ^testing.T, script: string, stage := "stage_00") -> (run: Scenario_Run, ok: bool) {
+run_scenario :: proc(t: ^testing.T, script: string, stage := "stage_00", first := "kazuya") -> (run: Scenario_Run, ok: bool) {
 	pack, imported := tk6_pack(t)
 	if !imported do return
 	if !testing.expect(t, build_scenario_tool(), "tests/ref/tk6_scenario.c did not build") do return
-	stdout := run_tool(t, pack, stage, script) or_return
+	stdout := run_tool(t, pack, stage, script, first) or_return
 	run.allocator = context.temp_allocator
 	append(&run, make([dynamic]Scenario_Frame, context.temp_allocator))
 	for line in strings.split_lines(string(stdout), context.temp_allocator) {
@@ -114,6 +115,29 @@ tk6_electric_comes_out :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, electric, "f, n, d, df+2 on four frames did not give the electric")
 	testing.expect(t, launched, "the electric did not hit and launch")
+}
+
+// Lei in a Police Cat suit (upper body inner, category 4, shop item 36) plays dead with b+3+4 and shoots with 2+3 while
+// falling (later he lies facing away): the item projectile hits Kazuya, who walks forward so he does not guard. Without
+// the suit 2+3 does not shoot.
+@(test)
+tk6_lei_gun_hits :: proc(t: ^testing.T) {
+	LEI_GUN :: 317
+	SHOOT :: "fight\nstep 1 c4 0\nstep 3 0 0\nstep 1 60 8\nstep 120 0 8\n"
+	for suited in ([]bool{true, false}) {
+		run, ran := run_scenario(t, SHOOT, first = suited ? "lei/4=36" : "lei")
+		if !ran do return
+		frames := run[0]
+		fired := false
+		for frame in frames do fired ||= frame.sides[0].move == LEI_GUN
+		hit := frames[len(frames) - 1].sides[1].health < frames[0].sides[1].health
+		if suited {
+			testing.expect(t, fired, "b+3+4, 2+3 in a Police Cat suit did not fire the gun")
+			testing.expect(t, hit, "the gun's shot did not hit")
+		} else {
+			testing.expect(t, !fired, "the gun fired without the suit")
+		}
+	}
 }
 
 // d/f+1 alone hits without juggling; d/f+1,2 bounds on hit two.
