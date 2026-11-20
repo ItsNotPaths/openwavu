@@ -7,6 +7,7 @@
 #include "sim/body.h"
 #include "sim/motbin.h"
 #include "sim/limb.h"
+#include "sim/projectile.h"
 #include "sim/world.h"
 
 typedef struct { T6Vec3 start, end; } T6HitSegment;  // A = start, B = end: one hitbox is a line (a limb path), not a volume
@@ -93,6 +94,7 @@ enum T6HitSide : int16_t { HIT_FRONT, HIT_LEFT, HIT_BACK, HIT_RIGHT, T6_HIT_SIDE
 // A hit taken this frame.
 typedef struct {
     int16_t attacker;          // object index
+    int8_t projectile;         // 1 + the attacker's projectile entry that hit; 0: the move's own hitboxes
     T6Vec3 point;              // where the hit landed (the hitbox end)
     T6Vec3 direction;          // the way the hitbox was travelling
     int16_t hurtbox;           // which body part was hit
@@ -121,6 +123,8 @@ void t6_incoming_direction(T6Hit *defender, const T6Hit *attacker);
 void t6_hit_victims_clear(T6Fighter *f);  // forget who this move already hit, so the next move can hit them again
 void t6_hit_records_clear(const T6World *w, T6Fighter *f);  // start of frame: no hits taken or landed, records emptied
 const T6HitSegment *t6_effect_hitboxes(const T6EffectHitboxes *table, int32_t side, int32_t *count);
+// The projectile a record's hit came from; NULL: the move's own hitboxes.
+const T6Projectile *t6_record_projectile(const T6Fighter *attacker, const T6HitRecord *record);
 bool t6_hit_geometry(const T6World *w, const T6Fighter *attacker, const T6Fighter *defender,
                      T6HitRecord *out);  // hitbox touches hurtbox? fill record
 void t6_hit_register(T6World *w, T6Fighter *attacker, T6Fighter *defender);  // gate, geometry, record

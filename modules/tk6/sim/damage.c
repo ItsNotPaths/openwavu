@@ -87,9 +87,12 @@ static bool counter_hit(const T6World *w, const T6Fighter *defender,  // startup
     return caught || forced_counter(defender, attacker) || defender->health == 0;  // or forced, or the defender has no health
 }
 
-static uint32_t hit_kind(const T6World *w, const T6Fighter *defender, const T6Fighter *attacker) {
-    if (harmless(attacker)) return T6_HIT_NO_REACTION;  // harmless move: the hit only touches
-    if (t6_guards_attack(defender, attacker)) {  // defender blocks: right height and attacker in front
+static uint32_t hit_kind(const T6World *w, const T6Fighter *defender, const T6Fighter *attacker, const T6HitRecord *record) {
+    const T6Projectile *projectile = t6_record_projectile(attacker, record);
+    if (projectile ? projectile->damage == 0 : harmless(attacker)) return T6_HIT_NO_REACTION;  // harmless: the hit only touches
+    // a projectile is guarded at any angle
+    bool guarded = projectile ? (defender->guard_mask & projectile->hit_level) != 0 : t6_guards_attack(defender, attacker);
+    if (guarded) {  // defender blocks: right height and attacker in front
         if (w->guard_chips != 0 || attacker->force_counter_hit != 0) return T6_HIT_GUARDED | T6_HIT_CHIP; 
         return T6_HIT_GUARDED;  // plain block: no chip
     }
@@ -107,7 +110,7 @@ static T6Fighter *classify_records(const T6World *w, T6Fighter *defender, T6Figh
         T6HitRecord *record = &defender->records[record_index];
         if (!has(record->flags, T6_HIT_LIVE)) continue;  // skip empty records
         last = t6_object(w, record->attacker);  // remember who hit; the last live record wins
-        record->flags |= hit_kind(w, defender, last);  // add guard, chip, clean, counter etc. to the record's flags
+        record->flags |= hit_kind(w, defender, last, record);  // add guard, chip, clean, counter etc. to the record's flags
         t6_hit_result(w, defender, record);  // copy damage and guard results to the fighters
     }
     return last;
@@ -137,12 +140,20 @@ static int8_t main_record(const T6Fighter *defender) {
     return first_score < second_score || (first_score == second_score && second->final_damage > first->final_damage);
 }
 
-// The reaction list of the first hit condition of the attacker's move that passes. Without the hook the old list stays.
-static void take_reaction_list(T6World *w, T6Fighter *defender, T6Fighter *attacker) {
-    const T6HitCondition *condition =  // the first condition of the attacker's move that passes
-        t6_hit_condition(w, attacker, defender, t6_set(w, attacker->move.set), t6_move_at(w, attacker->move));
+// A projectile's own list (the air one for a launched defender), else the first hit condition of the attacker's move that
+// passes. Without the hook the old list stays.
+static uint32_t reaction_index(T6World *w, T6Fighter *defender, T6Fighter *attacker, const T6HitRecord *record) {
+    const T6Projectile *projectile = t6_record_projectile(t6_object(w, record->attacker), record);
+    if (projectile == NULL)
+        return t6_hit_condition(w, attacker, defender, t6_set(w, attacker->move.set), t6_move_at(w, attacker->move))->reaction;
+    if (projectile->air_reaction != 0 && t6_state_has(defender->state, STATE_LAUNCHED)) return projectile->air_reaction;
+    return projectile->reaction;
+}
+
+static void take_reaction_list(T6World *w, T6Fighter *defender, T6Fighter *attacker, const T6HitRecord *record) {
+    uint32_t index = reaction_index(w, defender, attacker, record);
     if (w->reactions.list == NULL) return;  // no reaction table: keep the old reaction
-    const T6Reaction *reaction = w->reactions.list(w->reactions.context, attacker->move.set, condition->reaction);
+    const T6Reaction *reaction = w->reactions.list(w->reactions.context, attacker->move.set, index);
     if (reaction == NULL) return;
     defender->reaction = *reaction;  // defender plays the reaction of that hit condition
     for (int slot = 0; slot < 7; slot++) defender->reaction.pushback[slot].set = (uint8_t)attacker->move.set;  // its pushbacks are in that set
@@ -263,10 +274,11 @@ static int32_t hits_damage(const T6World *w, T6Fighter *defender) {
         T6HitRecord *record = &defender->records[record_index];
         if (!has(record->flags, T6_HIT_LIVE)) continue;  // skip empty records
         const T6Fighter *attacker = t6_object(w, record->attacker);
-        record->base_damage = (uint16_t)attacker->damage;  // remember the move's own damage
+        const T6Projectile *projectile = t6_record_projectile(attacker, record);
+        int16_t raw = projectile ? projectile->damage : attacker->damage;
+        record->base_damage = (uint16_t)raw;  // remember the move's own damage
         record->final_damage =  // add what this hit does to the damage so far
-            (int16_t)(record->final_damage +
-                      t6_ratio_of(hit_damage(w, defender, attacker, record->flags, attacker->damage), w->rules.damage_scale));
+            (int16_t)(record->final_damage + t6_ratio_of(hit_damage(w, defender, attacker, record->flags, raw), w->rules.damage_scale));
         t6_hit_result(w, defender, record);  // copy damage and guard results to the fighters
         defender->damage_raw_frame = (int16_t)(defender->damage_raw_frame + record->base_damage);
         total += record->final_damage;  // sum of the final damage taken this frame
@@ -328,7 +340,7 @@ void t6_damage_resolve(T6World *w, T6Fighter *defender) {
     if (defender->hit_taken != 0) {  // the defender took a hit this frame
         defender->hit_record = main_record(defender);  // pick the main record by score
         t6_incoming_direction(&defender->hit, &attacker->hit);  // hit direction goes to the defender
-        take_reaction_list(w, defender, attacker);  // pick the defender's reaction list
+        take_reaction_list(w, defender, attacker, &defender->records[defender->hit_record]);  // pick the defender's reaction list
     }
     int32_t hits = hits_damage(w, defender);  // damage from the hits
     int32_t before = 0;

@@ -191,6 +191,7 @@ void t6_fighter_reset(T6World *w, T6Fighter *f, T6Fighter *opponent, T6RoundSetu
     f->left_hand_pose = (T6PoseProp){};
     f->face_pose = (T6PoseProp){};
     f->other_pose = (T6PoseProp){};
+    t6_projectiles_reset(&f->projectiles);
     T6Side start_side = T6_SIDE_LEFT;  // until the host's next frame: side 2 starts on the right
     if (f->slot != 0) start_side = T6_SIDE_RIGHT;
     int16_t opponent_index = (int16_t)t6_object_index(w, opponent);

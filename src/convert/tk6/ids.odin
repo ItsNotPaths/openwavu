@@ -6,7 +6,7 @@ import tk5_convert "../tk5"
 
 // What a converter did with a TK6 number the sim has no exact match for. Counts are by the TK6 number.
 Fallback :: enum {
-	// (hole tk6-open-requirements :tags (tk6 sim) :sev gap :needs tk6-effect-hitboxes) never true still: 0x142 (Lili's penguin count, the effect hitbox block +0x30, tk6decomp worn_parts.md 4); the rest sit behind scenario tests or only in campaign sets (tk6decomp requirements.md "Open ids in versus").
+	// (hole tk6-open-requirements :tags (tk6 sim) :sev gap :needs tk6-penguins) never true still: 0x142 (Lili's penguin count, the effect hitbox block +0x30, tk6decomp worn_parts.md 4); the rest sit behind scenario tests or only in campaign sets (tk6decomp requirements.md "Open ids in versus").
 	Requirement_Open,      // the state it reads has no sim field: never true
 	Requirement_Unknown,   // in no table: never true
 	Requirement_Campaign,  // a Scenario Campaign or object test: never true in versus
@@ -156,6 +156,7 @@ flow_state :: proc(mode: u32, fallbacks: ^Fallbacks) -> u32 {
 PROPERTY_FACING_MODE :: 0x808f           // sim 0x8071
 PROPERTY_FACING_MODE_OPPONENT :: 0x8090  // sim 0x8072, no row translation
 PROPERTY_STATE :: 0x8091                 // sim 0x8073: a vuln word, the state class in bits 11..15
+PROPERTY_PROJECTILE_BONE :: 0x8125       // the bone the next item projectile starts at
 PROPERTY_TRACK :: 0x81ea                 // in a cancel's requirement list: the sim's track marker
 SIM_PROPERTY_TRACK :: 0x8162
 
@@ -184,6 +185,9 @@ PROPERTY_RUNS := [?]Run{
 	{0x8096, 0x8096, 0x8173},  // push points behind their bones
 	{0x80aa, 0x80aa, 0x8174},  // wall break: the wall last hit into takes the break power; value: frames to the floor break
 	{0x80c7, 0x80c7, 0x8175},  // floor break: a knockdown or bound on a floor break area
+	// item projectiles: start bone, speeds, reactions, life, damage, hit level, gravity, yaw, delay, spent, spawn
+	{PROPERTY_PROJECTILE_BONE, PROPERTY_PROJECTILE_BONE, 0x8176}, {0x8129, 0x8130, 0x8177}, {0x8132, 0x8133, 0x817f},
+	{0x8137, 0x8137, 0x8181}, {0x8140, 0x8140, 0x8182},
 	{PROPERTY_TRACK, PROPERTY_TRACK, SIM_PROPERTY_TRACK},
 }
 

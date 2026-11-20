@@ -236,11 +236,12 @@ void t6_hit_records_clear(const T6World *w, T6Fighter *f) {
         record->base_damage = 0;
         record->final_damage = 0;
         record->attacker = (int16_t)t6_object_index(w, f);  // the record starts out owned by this fighter
+        record->projectile = 0;
         record->flags &= ~T6_HIT_FLAGS;  // clear the result bits, keep the rest
     }
 }
 
-// (hole tk6-effect-hitboxes :tags (tk6 sim effects) :sev gap) this list is the item projectiles (property 0x8140, header props 0x8125..0x8133, 5 entries, each tested every move as a last-to-this-frame segment); nothing spawns them yet. Point code 0x32 is a worn part's point (special points block +0x78, part from property 0x8128), not this list; tk6decomp effect_hitboxes.md.
+// (hole tk6-part-point :tags (tk6 sim) :sev gap) point code 0x32 (89 moves, mostly the shared weapon move near 26) is a worn part's point (special points block +0x78, the part of property 0x8128, its offset from 0x8131), not a list: nothing fills this table; tk6decomp effect_hitboxes.md.
 const T6HitSegment *t6_effect_hitboxes(const T6EffectHitboxes *table, int32_t side, int32_t *count) {
     *count = table[side].count;  // hitboxes of the effect on this side
     return table[side].segment;
@@ -256,16 +257,7 @@ static void clip(T6Vec3 start, T6Vec3 direction, float y, float *x, float *z) {
     *x = fmaf(direction.x * fraction, FIXED_STEP, start.x);  // and along x
 }
 
-bool t6_hit_geometry(const T6World *w, const T6Fighter *attacker, const T6Fighter *defender, T6HitRecord *out) {
-    const T6HitSegment *segment;  // hitbox segments to test
-    int32_t count;
-    if (t6_move_at(w, attacker->move)->hit_pair[0].end.kind == HIT_POINT_EFFECT) {  // an effect move uses the effect hitboxes
-        segment = t6_effect_hitboxes(w->effect_hitboxes, attacker->side_index, &count);
-    } else {
-        count = attacker->active_hitboxes;  // a normal move uses its own active hitboxes, capped
-        if (count > T6_HIT_SEGMENTS) count = T6_HIT_SEGMENTS;
-        segment = attacker->hit.segment;
-    }
+static bool segments_hit(const T6HitSegment *segment, int32_t count, const T6Fighter *defender, T6HitRecord *out) {
     if (count == 0 || defender->hit_lockout != 0) return false;  // nothing active, or defender locked out: no hit
     for (int32_t segment_index = 0; segment_index < count; segment_index++) {  // loop through the segments of the attack
         T6Vec3 start = segment[segment_index].start, end = segment[segment_index].end;
@@ -320,6 +312,35 @@ bool t6_hit_geometry(const T6World *w, const T6Fighter *attacker, const T6Fighte
     return false;
 }
 
+bool t6_hit_geometry(const T6World *w, const T6Fighter *attacker, const T6Fighter *defender, T6HitRecord *out) {
+    if (t6_move_at(w, attacker->move)->hit_pair[0].end.kind == HIT_POINT_EFFECT) {  // an effect move uses the effect hitboxes
+        int32_t count;
+        const T6HitSegment *segment = t6_effect_hitboxes(w->effect_hitboxes, attacker->side_index, &count);
+        return segments_hit(segment, count, defender, out);
+    }
+    int32_t count = attacker->active_hitboxes;  // a normal move uses its own active hitboxes, capped
+    if (count > T6_HIT_SEGMENTS) count = T6_HIT_SEGMENTS;
+    return segments_hit(attacker->hit.segment, count, defender, out);
+}
+
+const T6Projectile *t6_record_projectile(const T6Fighter *attacker, const T6HitRecord *record) {
+    return record->projectile == 0 ? NULL : &attacker->projectiles.entry[record->projectile - 1];
+}
+
+// Tested when the move's own hitboxes miss: each live projectile past its delay, at a height the defender can be hit.
+static bool projectile_hits(T6Fighter *attacker, const T6Fighter *defender, T6HitRecord *record) {
+    for (int32_t index = 0; index < T6_PROJECTILES; index++) {
+        const T6Projectile *entry = &attacker->projectiles.entry[index];
+        if (entry->life < 1 || entry->delay >= 1 || (entry->hit_level & defender->state & STATE_HURT_BITS) == 0) continue;
+        T6HitSegment segment = {entry->point_before, entry->point};
+        if (!segments_hit(&segment, 1, defender, record)) continue;
+        record->projectile = (int8_t)(index + 1);
+        t6_projectile_landed(attacker, index);
+        return true;
+    }
+    return false;
+}
+
 // Lows miss a jumping fighter: in classes 23 and 25 while the window of their move runs (up to a few frames short of its end), in
 // classes 24 and 26 while they are airborne.
 static bool jumps_over_low(const T6Fighter *defender, const T6Move *defender_move) {
@@ -366,7 +387,7 @@ static bool already_hit(const T6World *w, const T6Fighter *attacker, const T6Fig
 }
 
 static void land_hit(const T6World *w, T6Fighter *attacker, T6Fighter *defender, T6HitRecord *record) {
-    for (int target = 0; target < T6_HIT_TARGETS; target++) {  // loop through the targets of the attack
+    for (int target = 0; target < T6_HIT_TARGETS && record->projectile == 0; target++) {  // loop through the targets of the attack
         if (attacker->hit_targets[target] < 0) {  // first empty slot
             attacker->hit_targets[target] = (int16_t)t6_object_index(w, defender);  // the move cannot hit them again
             break;
@@ -379,7 +400,9 @@ static void land_hit(const T6World *w, T6Fighter *attacker, T6Fighter *defender,
     attacker->landed_since_move_start = 1;
     record->attacker = (int16_t)t6_object_index(w, attacker);  // the record belongs to the attacker
     record->flags |= T6_HIT_LIVE;  // mark the record as a real hit
-    if (attacker->damage != 0 || defender->in_air_window != 0)  // damaging or juggle hit: lock out more hits for a few frames
+    const T6Projectile *projectile = t6_record_projectile(attacker, record);
+    int16_t damage = projectile ? projectile->damage : attacker->damage;
+    if (damage != 0 || defender->in_air_window != 0)  // damaging or juggle hit: lock out more hits for a few frames
         defender->hit_lockout = (int16_t)HIT_LOCKOUT.ticks;
 }
 
@@ -388,10 +411,11 @@ void t6_hit_register(T6World *w, T6Fighter *attacker, T6Fighter *defender) {
     const T6Move *attacker_move = t6_move_at(w, attacker->move);  // moves of both sides
     const T6Move *defender_move = t6_move_at(w, defender->move);
     T6HitRecord *record = free_record(defender);  // a free record for the hit
-    bool open = record != NULL  // the hit can open: free record, fighters updating, target not yet hit
-        && (attacker->kind != T6_KIND_FIGHTER || fighters_update(w)) && !already_hit(w, attacker, defender);
-    if (open && reach(attacker, defender, defender_move) != 0  // height and shape both fit: the hit lands
-        && t6_hit_geometry(w, attacker, defender, record))
+    bool updating = record != NULL && (attacker->kind != T6_KIND_FIGHTER || fighters_update(w));
+    bool open = updating && !already_hit(w, attacker, defender);  // the hit can open: free record, target not yet hit
+    if ((open && reach(attacker, defender, defender_move) != 0  // height and shape both fit: the hit lands
+            && t6_hit_geometry(w, attacker, defender, record))
+        || (updating && projectile_hits(attacker, defender, record)))
         land_hit(w, attacker, defender, record);
     if (attacker_move->last_active == attacker->frame && attacker->landed_this_move == 0)  // last active frame, nothing landed
         attacker->whiffed = 1;
@@ -410,7 +434,10 @@ void t6_hit_detection_pass(T6World *w) {
 static void records_clear_of(T6World *w, T6Fighter *f) { t6_hit_records_clear(w, f); }
 static void attack_direction_of(T6World *w, T6Fighter *f) { (void)w; t6_attack_direction(&f->hit); }
 static void hitbox_starts_of(T6World *w, T6Fighter *f) { t6_hitbox_starts(f, t6_move_at(w, f->move)); }
-static void hit_points_of(T6World *w, T6Fighter *f) { t6_hit_points(f, t6_move_at(w, f->move)); }
+static void hit_points_of(T6World *w, T6Fighter *f) {
+    t6_hit_points(f, t6_move_at(w, f->move));
+    t6_projectiles_step(w, f);
+}
 
 void t6_hit_records_pass(T6World *w) { t6_each_object(w, records_clear_of); }  // clear the hit records of all objects
 

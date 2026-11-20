@@ -666,7 +666,7 @@ void t6_property(T6World *w, uint16_t id, uint32_t value, T6Fighter *f, T6PropPa
     }
     if (flag_prop(f, target, id, value) || start_frame_prop(w, f, id, value) ||  // try each group until one knows the id
         move_prop(w, f, target, id, value) || shot_prop(w, f, id, value)
-        || motion_prop(w, f, target, id, value))
+        || motion_prop(w, f, target, id, value) || t6_projectile_property(f, id, value))
         return;
     if (id == PROP_WALL_BREAK) t6_wall_break(w, f, (int32_t)value);
     else if (id == PROP_FLOOR_BREAK) t6_floor_break(w, f, target, (int32_t)value, false);

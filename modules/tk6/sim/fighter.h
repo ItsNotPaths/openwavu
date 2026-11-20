@@ -12,6 +12,7 @@
 #include "sim/input.h"
 #include "sim/limb.h"
 #include "sim/motbin.h"
+#include "sim/projectile.h"
 #include "sim/skel.h"
 #include "sim/state.h"
 #include "sim/throw.h"
@@ -152,6 +153,7 @@ struct T6Fighter {
     int16_t costume;  // which costume the fighter wears: its row of the game's fighter table
     int16_t costume_variant;  // that row's variant
     uint32_t worn_kinds[T6_PART_KIND_WORDS];  // the part kinds the fighter wears (T6Worn.kinds)
+    T6Projectiles projectiles;   // the item projectiles in flight
     uint8_t data;                // own move data: a slot of w->data
     uint8_t moveset;             // the slot move ids resolve in (the thrower's during a throw)
     uint8_t moveset_scan;        // the slot the last cancel scan took its group cancels and input sequences from

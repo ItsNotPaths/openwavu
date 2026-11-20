@@ -163,6 +163,7 @@ kept_index :: proc(kept: Kept, index: i32) -> i32 {return index < 0 ? -1 : i32(k
 @(private = "file")
 parameter_of :: proc(converter: ^Converter, tk6_id, sim_id, value: u32) -> u32 {
 	if tk6_id == PROPERTY_STATE do return state_word_of(value)
+	if tk6_id == PROPERTY_PROJECTILE_BONE do return sim_bone_code(value)
 	if tk5_convert.is_category_requirement(u16(sim_id)) do return sim_bone_code(value)
 	return value
 }
